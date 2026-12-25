@@ -59,9 +59,32 @@ public sealed class CourseSelectionResponseClassifier
 
     public CourseSelectionClassification Classify(CourseSelectionAttempt attempt)
     {
+        if (attempt.StatusCode == HttpStatusCode.TooManyRequests)
+        {
+            return new(CourseSelectionDecision.RateLimited, "请求受限", attempt.RetryAfter);
+        }
+
+        if (attempt.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+        {
+            return new(CourseSelectionDecision.TerminalFailure,
+                attempt.StatusCode == HttpStatusCode.Unauthorized ? "登录已失效 (401)" : "无访问权限 (403)");
+        }
+
+        if (!string.IsNullOrWhiteSpace(attempt.Error))
+        {
+            return new(CourseSelectionDecision.Retry, attempt.Error);
+        }
+
         var isJson = TryParseJson(attempt.Body, out var json);
         var message = json?["msg"]?.ToString() ?? "服务器未返回原因";
         var capacitySource = isJson ? message : attempt.Body;
+
+        // Ignore only the known temporary phrase, not independent failures in the same message.
+        if (json is not null && ContainsAny(
+            message.Replace(TemporarilyUnavailableFragment, string.Empty), PermanentFailureFragments))
+        {
+            return new(CourseSelectionDecision.TerminalFailure, message);
+        }
 
         if (capacitySource.Contains(CapacityFullFragment, StringComparison.Ordinal))
         {
@@ -70,39 +93,6 @@ public sealed class CourseSelectionResponseClassifier
                     ? CourseSelectionDecision.Retry
                     : CourseSelectionDecision.TerminalFailure,
                 CapacityFullFragment);
-        }
-
-        if (!string.IsNullOrWhiteSpace(attempt.Error))
-        {
-            return new(CourseSelectionDecision.Retry, attempt.Error);
-        }
-
-        if (json is not null)
-        {
-            _ = int.TryParse(json["code"]?.ToString(), out var code);
-
-            if (code == 200 || message.Contains("已在选课结果中", StringComparison.Ordinal))
-            {
-                return new(CourseSelectionDecision.Success, message);
-            }
-
-            if (message.Contains(TemporarilyUnavailableFragment, StringComparison.Ordinal))
-            {
-                return new(CourseSelectionDecision.Retry, message);
-            }
-
-            if (ContainsAny(message, PermanentFailureFragments))
-            {
-                return new(CourseSelectionDecision.TerminalFailure, message);
-            }
-        }
-
-        if (attempt.StatusCode == HttpStatusCode.TooManyRequests)
-        {
-            return new(
-                CourseSelectionDecision.RateLimited,
-                "请求受限",
-                attempt.RetryAfter);
         }
 
         if (attempt.StatusCode == HttpStatusCode.RequestTimeout)
@@ -133,9 +123,17 @@ public sealed class CourseSelectionResponseClassifier
                 attempt.RetryAfter);
         }
 
-        if (ContainsAny(message, TransientFragments))
+        if (message.Contains(TemporarilyUnavailableFragment, StringComparison.Ordinal)
+            || ContainsAny(message, TransientFragments))
         {
             return new(CourseSelectionDecision.Retry, message);
+        }
+
+        _ = int.TryParse(json["code"]?.ToString(), out var code);
+        if (attempt.StatusCode is { } status && (int)status is >= 200 and <= 299
+            && (code == 200 || message.Contains("已在选课结果中", StringComparison.Ordinal)))
+        {
+            return new(CourseSelectionDecision.Success, message);
         }
 
         return new(

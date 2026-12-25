@@ -10,6 +10,8 @@ public sealed record CourseSelectionStatusChangedMessage(
 
 public sealed record CourseSelectionRunCompletedMessage(bool WasCancelled);
 
+public sealed record SessionExpiredMessage;
+
 public enum SystemBannerSeverity
 {
     Info,

@@ -57,6 +57,6 @@ public sealed record CourseSelectionSnapshot(
 }
 
 public sealed record CourseSelectionOptions(
-    int LanesPerCourse = 2,
+    int LanesPerCourse = 1,
     int MaxConcurrency = 20,
     int UnknownResponseLimit = 5);

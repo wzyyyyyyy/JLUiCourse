@@ -8,9 +8,10 @@ namespace iCourse.Tests.Services;
 public sealed class CourseSelectionEngineTests
 {
     [Theory]
-    [InlineData(3, 20, 5)]
-    [InlineData(2, 21, 5)]
-    [InlineData(2, 20, 4)]
+    [InlineData(0, 20, 5)]
+    [InlineData(2, 20, 5)]
+    [InlineData(1, 21, 5)]
+    [InlineData(1, 20, 4)]
     public void Constructor_RejectsOptionsOutsideFixedSafetyLimits(
         int lanesPerCourse,
         int maxConcurrency,
@@ -29,76 +30,45 @@ public sealed class CourseSelectionEngineTests
     }
 
     [Fact]
-    public async Task RunAsync_StartsTwoLanesAndCancelsSiblingOnSuccess()
+    public async Task RunAsync_DuplicateCourseIdsShareOneInFlightAttemptAndFinalProgress()
     {
-        var siblingCancelled = NewSignal();
-        var bothStarted = NewSignal();
+        var release = NewSignal();
+        var events = new ConcurrentQueue<CourseSelectionSnapshot>();
         var calls = 0;
-        var transport = new ScriptedTransport(async (_, token) =>
+        var transport = new ScriptedTransport(async (course, token) =>
         {
-            var call = Interlocked.Increment(ref calls);
-            if (call == 2)
+            if (course.CourseId == "1")
             {
-                bothStarted.TrySetResult();
+                Interlocked.Increment(ref calls);
+                await release.Task.WaitAsync(token);
+            }
+            else
+            {
+                release.TrySetResult();
             }
 
-            await bothStarted.Task.WaitAsync(token);
-            if (call == 1)
-            {
-                return Success();
-            }
-
-            try
-            {
-                await Task.Delay(Timeout.InfiniteTimeSpan, token);
-                throw new InvalidOperationException("unreachable");
-            }
-            catch (OperationCanceledException)
-            {
-                siblingCancelled.TrySetResult();
-                throw;
-            }
+            return Success();
         });
 
         var result = await CreateEngine().RunAsync(
-            [Course("1")], transport, _ => { }, CancellationToken.None)
+            [Course("1"), Course("1"), Course("2")], transport, events.Enqueue, CancellationToken.None)
             .WaitAsync(TimeSpan.FromSeconds(2));
 
-        Assert.Equal(2, calls);
-        Assert.Equal(CourseSelectionState.Succeeded, Assert.Single(result).State);
-        await siblingCancelled.Task.WaitAsync(TimeSpan.FromSeconds(1));
+        Assert.Equal(1, calls);
+        Assert.Equal(3, result.Count);
+        Assert.Equal(result[0], result[1]);
+        Assert.All(result, final => Assert.Equal(CourseSelectionState.Succeeded, final.State));
+        Assert.Single(events, snapshot => snapshot.CourseId == "1" && snapshot.IsFinal);
     }
 
     [Fact]
-    public async Task RunAsync_CapacityFullImmediatelyFailsAndCancelsSibling()
+    public async Task RunAsync_CapacityFullImmediatelyFailsWithoutRetry()
     {
-        var siblingCancelled = NewSignal();
-        var bothStarted = NewSignal();
         var calls = 0;
-        var transport = new ScriptedTransport(async (_, token) =>
+        var transport = new ScriptedTransport((_, _) =>
         {
-            var call = Interlocked.Increment(ref calls);
-            if (call == 2)
-            {
-                bothStarted.TrySetResult();
-            }
-
-            await bothStarted.Task.WaitAsync(token);
-            if (call == 1)
-            {
-                return CapacityFull();
-            }
-
-            try
-            {
-                await Task.Delay(Timeout.InfiniteTimeSpan, token);
-                throw new InvalidOperationException("unreachable");
-            }
-            catch (OperationCanceledException)
-            {
-                siblingCancelled.TrySetResult();
-                throw;
-            }
+            Interlocked.Increment(ref calls);
+            return Task.FromResult(CapacityFull());
         });
 
         var result = await CreateEngine().RunAsync(
@@ -106,10 +76,10 @@ public sealed class CourseSelectionEngineTests
             .WaitAsync(TimeSpan.FromSeconds(2));
 
         var final = Assert.Single(result);
-        Assert.Equal(2, calls);
+        Assert.Equal(1, calls);
         Assert.Equal(CourseSelectionState.Failed, final.State);
         Assert.Equal("课容量已满", final.LatestResult);
-        await siblingCancelled.Task.WaitAsync(TimeSpan.FromSeconds(1));
+        Assert.Equal(1, final.AttemptCount);
     }
 
     [Fact]
@@ -170,7 +140,7 @@ public sealed class CourseSelectionEngineTests
         var final = Assert.Single(result);
         Assert.Equal(CourseSelectionState.Failed, final.State);
         Assert.Equal("新返回值", final.LatestResult);
-        Assert.InRange(final.AttemptCount, 5, 6);
+        Assert.Equal(5, final.AttemptCount);
         Assert.Equal(final.AttemptCount, calls);
     }
 
@@ -198,19 +168,20 @@ public sealed class CourseSelectionEngineTests
             }
         });
 
-        var run = CreateEngine().RunAsync(
-            [Course("1")], transport, _ => { }, cancellation.Token);
+        var run = CreateEngine(maxConcurrency: 2).RunAsync(
+            [Course("1"), Course("2"), Course("3")], transport, _ => { }, cancellation.Token);
         await bothStarted.Task.WaitAsync(TimeSpan.FromSeconds(1));
         cancellation.Cancel();
 
         var result = await run.WaitAsync(TimeSpan.FromSeconds(2));
 
-        Assert.Equal(CourseSelectionState.Cancelled, Assert.Single(result).State);
+        Assert.All(result, snapshot => Assert.Equal(CourseSelectionState.Cancelled, snapshot.State));
+        Assert.Equal(new[] { 1, 1, 0 }, result.Select(snapshot => snapshot.AttemptCount));
         Assert.Equal(0, active);
     }
 
     [Fact]
-    public async Task RunAsync_TransportExceptionRetriesWithoutLeakingSemaphorePermit()
+    public async Task RunAsync_TransportExceptionRetriesWithoutLeakingConcurrencySlot()
     {
         var calls = 0;
         var active = 0;
@@ -266,15 +237,15 @@ public sealed class CourseSelectionEngineTests
                 Interlocked.Decrement(ref active);
             }
         });
-        var engine = CreateEngine(maxConcurrency: 1);
+        var engine = CreateEngine(maxConcurrency: 2);
 
         var fault = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             engine.RunAsync(
-                    [Course("1")],
+                    [Course("1"), Course("2")],
                     blockingTransport,
                     _ =>
                     {
-                        if (Interlocked.Increment(ref progressCalls) == 1)
+                        if (Interlocked.Increment(ref progressCalls) == 2)
                         {
                             throw expected;
                         }
@@ -283,6 +254,7 @@ public sealed class CourseSelectionEngineTests
                 .WaitAsync(TimeSpan.FromSeconds(1)));
 
         Assert.Same(expected, fault);
+        Assert.Equal(2, progressCalls);
         Assert.Equal(0, active);
 
         var successful = await engine.RunAsync(
@@ -295,30 +267,24 @@ public sealed class CourseSelectionEngineTests
     }
 
     [Fact]
-    public async Task RunAsync_DelayFaultCancelsSiblingAndOtherCoursesBeforePropagating()
+    public async Task RunAsync_DelayFaultCancelsOtherCoursesBeforePropagating()
     {
         var expected = new InvalidOperationException("delay failed");
         var allStarted = NewSignal();
-        var siblingCancelled = NewSignal();
-        var otherCourseCancelled = NewSignal();
-        var courseOneCalls = 0;
         var otherCourseCancellations = 0;
         var active = 0;
         var transport = new ScriptedTransport(async (course, token) =>
         {
-            var call = course.CourseId == "1"
-                ? Interlocked.Increment(ref courseOneCalls)
-                : 0;
-            if (Interlocked.Increment(ref active) == 4)
+            if (Interlocked.Increment(ref active) == 3)
             {
                 allStarted.TrySetResult();
             }
 
             try
             {
-                await allStarted.Task.WaitAsync(token);
-                if (course.CourseId == "1" && call == 1)
+                if (course.CourseId == "1")
                 {
+                    await allStarted.Task.WaitAsync(token);
                     return Busy();
                 }
 
@@ -329,15 +295,7 @@ public sealed class CourseSelectionEngineTests
                 }
                 catch (OperationCanceledException)
                 {
-                    if (course.CourseId == "1")
-                    {
-                        siblingCancelled.TrySetResult();
-                    }
-                    else if (Interlocked.Increment(ref otherCourseCancellations) == 2)
-                    {
-                        otherCourseCancelled.TrySetResult();
-                    }
-
+                    Interlocked.Increment(ref otherCourseCancellations);
                     throw;
                 }
             }
@@ -353,15 +311,14 @@ public sealed class CourseSelectionEngineTests
 
         var fault = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             engine.RunAsync(
-                    [Course("1"), Course("2")],
+                    [Course("1"), Course("2"), Course("3")],
                     transport,
                     _ => { },
                     CancellationToken.None)
                 .WaitAsync(TimeSpan.FromSeconds(1)));
 
         Assert.Same(expected, fault);
-        await siblingCancelled.Task.WaitAsync(TimeSpan.FromSeconds(1));
-        await otherCourseCancelled.Task.WaitAsync(TimeSpan.FromSeconds(1));
+        Assert.Equal(2, otherCourseCancellations);
         Assert.Equal(0, active);
     }
 
@@ -369,42 +326,20 @@ public sealed class CourseSelectionEngineTests
     public async Task RunAsync_FinalProgressIsLastAndVersionsAreStrictlyIncreasing()
     {
         var events = new ConcurrentQueue<CourseSelectionSnapshot>();
-        var siblingCancelled = NewSignal();
-        var bothStarted = NewSignal();
         var calls = 0;
-        var transport = new ScriptedTransport(async (_, token) =>
-        {
-            var call = Interlocked.Increment(ref calls);
-            if (call == 2)
-            {
-                bothStarted.TrySetResult();
-            }
-
-            await bothStarted.Task.WaitAsync(token);
-            if (call == 1)
-            {
-                return Success();
-            }
-
-            try
-            {
-                await Task.Delay(Timeout.InfiniteTimeSpan, token);
-                throw new InvalidOperationException("unreachable");
-            }
-            catch (OperationCanceledException)
-            {
-                siblingCancelled.TrySetResult();
-                throw;
-            }
-        });
+        var transport = new ScriptedTransport((_, _) =>
+            Task.FromResult(Interlocked.Increment(ref calls) == 1 ? Busy() : Success()));
 
         var result = await CreateEngine().RunAsync(
             [Course("1")], transport, events.Enqueue, CancellationToken.None)
             .WaitAsync(TimeSpan.FromSeconds(2));
 
-        await siblingCancelled.Task.WaitAsync(TimeSpan.FromSeconds(1));
         var published = events.ToArray();
-        Assert.NotEmpty(published);
+        Assert.Equal(new[]
+        {
+            CourseSelectionState.Racing, CourseSelectionState.BackingOff,
+            CourseSelectionState.Racing, CourseSelectionState.Succeeded
+        }, published.Select(snapshot => snapshot.State));
         Assert.Equal(result[0], published[^1]);
         Assert.True(published[^1].IsFinal);
         Assert.All(published[..^1], snapshot => Assert.False(snapshot.IsFinal));
@@ -412,67 +347,51 @@ public sealed class CourseSelectionEngineTests
     }
 
     [Fact]
-    public async Task RunAsync_RetryProgressTracksInFlightRequestsAndEndsWithCancellation()
+    public async Task RunAsync_BackoffFreesSlotForNextCourseAndCancellationEndsBothWaits()
     {
         using var cancellation = new CancellationTokenSource();
         var events = new ConcurrentQueue<CourseSelectionSnapshot>();
         var delay = new BlockingDelay();
-        var bothStarted = NewSignal();
-        var releaseFirst = NewSignal();
         var releaseSecond = NewSignal();
-        var active = 0;
-        var calls = 0;
-        var transport = new ScriptedTransport(async (_, token) =>
+        var secondStarted = NewSignal();
+        var transport = new ScriptedTransport(async (course, token) =>
         {
-            var call = Interlocked.Increment(ref calls);
-            Interlocked.Increment(ref active);
-            if (call == 2)
+            if (course.CourseId == "2")
             {
-                bothStarted.TrySetResult();
+                secondStarted.TrySetResult();
+                await releaseSecond.Task.WaitAsync(token);
             }
 
-            try
-            {
-                await bothStarted.Task.WaitAsync(token);
-                await (call == 1 ? releaseFirst.Task : releaseSecond.Task).WaitAsync(token);
-                return Busy();
-            }
-            finally
-            {
-                Interlocked.Decrement(ref active);
-            }
+            return Busy();
         });
 
-        var run = CreateEngine(delay: delay).RunAsync(
-            [Course("1")], transport, events.Enqueue, cancellation.Token);
-        await bothStarted.Task.WaitAsync(TimeSpan.FromSeconds(1));
+        var run = CreateEngine(maxConcurrency: 1, delay: delay).RunAsync(
+            [Course("1"), Course("2")], transport, events.Enqueue, cancellation.Token);
+        try
+        {
+            await delay.FirstWaitStarted.Task.WaitAsync(TimeSpan.FromSeconds(1));
+            await secondStarted.Task.WaitAsync(TimeSpan.FromSeconds(1));
+            Assert.Equal(CourseSelectionState.BackingOff, events.Last(e => e.CourseId == "1").State);
+            Assert.Equal(CourseSelectionState.Racing, events.Last(e => e.CourseId == "2").State);
+            releaseSecond.TrySetResult();
+            await delay.BothWaitsStarted.Task.WaitAsync(TimeSpan.FromSeconds(1));
+        }
+        finally
+        {
+            cancellation.Cancel();
+        }
 
-        releaseFirst.TrySetResult();
-        await delay.FirstWaitStarted.Task.WaitAsync(TimeSpan.FromSeconds(1));
-        Assert.Equal(1, active);
-        Assert.Equal(
-            CourseSelectionState.Racing,
-            events.Last(snapshot => snapshot.LatestResult == "系统繁忙").State);
-
-        releaseSecond.TrySetResult();
-        await delay.BothWaitsStarted.Task.WaitAsync(TimeSpan.FromSeconds(1));
-        Assert.Equal(0, active);
-        Assert.Equal(
-            CourseSelectionState.BackingOff,
-            events.Last(snapshot => snapshot.LatestResult == "系统繁忙").State);
-
-        cancellation.Cancel();
         var result = await run.WaitAsync(TimeSpan.FromSeconds(2));
-
-        var published = events.ToArray();
-        var final = Assert.Single(result);
-        Assert.Equal(CourseSelectionState.Cancelled, final.State);
-        Assert.Equal(final, published[^1]);
-        Assert.True(published.Zip(
-            published.Skip(1),
-            (left, right) => left.Version < right.Version).All(value => value));
-        Assert.All(published, snapshot => Assert.True(snapshot.Elapsed >= TimeSpan.Zero));
-        Assert.All(published[..^1], snapshot => Assert.True(final.Elapsed >= snapshot.Elapsed));
+        Assert.All(result, final =>
+        {
+            var published = events.Where(e => e.CourseId == final.CourseId).ToArray();
+            Assert.Equal(CourseSelectionState.Cancelled, final.State);
+            Assert.Equal(final, published[^1]);
+            Assert.Equal(CourseSelectionState.BackingOff, published[^2].State);
+            Assert.Equal("系统繁忙", published[^2].LatestResult);
+            Assert.Equal(new long[] { 1, 2, 3 }, published.Select(e => e.Version));
+            Assert.All(published, e => Assert.InRange(e.Elapsed, TimeSpan.Zero, final.Elapsed));
+        });
     }
 
     [Fact]
@@ -643,7 +562,7 @@ public sealed class CourseSelectionEngineTests
         new(
             new CourseSelectionResponseClassifier(),
             delay ?? new ImmediateDelay(),
-            new CourseSelectionOptions(2, maxConcurrency, 5));
+            new CourseSelectionOptions(1, maxConcurrency, 5));
 
     private static Course Course(string id) => new()
     {

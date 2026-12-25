@@ -1,13 +1,57 @@
 using System.Net;
 using System.Net.Http.Headers;
+using iCourse.Helpers;
 using iCourse.Models;
 using iCourse.Services;
+using iCourse.Tests.Fakes;
 using Newtonsoft.Json.Linq;
 
 namespace iCourse.Tests.Services;
 
 public sealed class CourseSelectionHttpTransportTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SendAsync_SharesCancellableCooldownWithKeepAlive(bool selectionFirst)
+    {
+        var handler = new CapturingHandler((_, _) =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+            response.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromMinutes(1));
+            return response;
+        });
+        using var logger = new Logger(new FakeAppPaths(Path.GetTempPath()));
+        using var client = new Http(TimeSpan.FromSeconds(5), logger, handler);
+        client.SetOrigin("https://icourses.jlu.edu.cn");
+        client.SetReferer("https://icourses.jlu.edu.cn/test");
+        var sends = 0;
+        var transport = new CourseSelectionHttpTransport(client, "batch") { OnSending = () => sends++ };
+        using var form = new StringContent("keep-alive");
+        using var stop = new CancellationTokenSource();
+
+        if (selectionFirst)
+        {
+            var attempt = await transport.SendAsync(Course(), stop.Token);
+            Assert.Equal(TimeSpan.FromMinutes(1), attempt.RetryAfter);
+        }
+        else
+        {
+            await Assert.ThrowsAsync<HttpRequestException>(() => client.HttpPostAsync("keep-alive", form, stop.Token));
+        }
+
+        var submit = transport.SendAsync(Course(), stop.Token);
+        var keepAlive = client.HttpPostAsync("keep-alive", form, stop.Token);
+        Assert.False(submit.IsCompleted);
+        Assert.False(keepAlive.IsCompleted);
+        stop.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => submit.WaitAsync(TimeSpan.FromSeconds(1)));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => keepAlive.WaitAsync(TimeSpan.FromSeconds(1)));
+        Assert.Single(handler.Requests);
+        Assert.Equal(selectionFirst ? 1 : 0, sends);
+    }
+
     [Fact]
     public async Task SendAsync_CreatesFreshRequestAndContentWithExpectedHeadersAndForm()
     {

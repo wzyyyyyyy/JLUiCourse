@@ -1,5 +1,22 @@
 # JLUiCourse
 
+> 本地优化版（2026-12-25，基于 wzyyyyyyy/JLUiCourse 的 8f33337，非官方）。本分支的使用方式和离线对照见下文；下方上游徽章、安装包和截图不代表此构建。
+
+## 优化版使用与验证
+
+Windows x64 独立包完整解压后运行 `iCourse.exe`。此程序会连接真实选课系统，仅在校方规则允许时使用。仅测试套件使用内存模拟响应。请先核对批次及全部收藏；优先教学班 ID 只改变顺序，不会排除其它收藏。不要同时开启两个版本。
+
+- 定时启动按本机时钟的北京时间 `yyyy-MM-dd HH:mm:ss`，留空立即启动。点击开始进入等待，停止可取消。请保持设备唤醒、网络正常、登录有效；到点启动不代表请求已抵达服务器。
+- 实验缓存默认关闭；开启后只复用同一批次保活取得的 5 秒内有效快照，取用一次，未命中正常查询。学校的参数有效期未知，刚改过收藏请关闭。若服务器拒绝旧参数，请停止并关闭缓存，核对官网结果再手动开始。不会自动猜测已提交请求的最终结果。
+- 每门课最多一个在途请求，按队列轮转，网络退避独立计数，遇到限流共享等待。空缺展示字段不阻止提交，缺教学班 ID 或提交参数的条目跳过。网络超时、名额变动或异常回复后请在官网核对。
+- 数据目录改为 `%APPDATA%\JLUiCourse-OfflineOpt`，不读取或修改原版配置。Windows 仅勾选自动登录时按当前用户保护并保存密码，其他系统不持久化密码。原版可能保留明文，日志和配置不要外传。
+
+### 离线对照
+
+发布模式下各 10 轮、32 门课，模拟每门先繁忙再超时，首发 80 ms 后放出名额，响应延迟 12 ms，测试固定退避 5 ms（不是产品默认参数）。前 20 个请求平均覆盖 10.2 → 20 门；全部课程首次发出耗时 42.80 → 16.30 ms；请求 188 → 128；总时间 159.45 → 126.13 ms。双方均为 32/32，不能换算为线上成功率。另构造同课重复提交先回满课后回成功的极端顺序，8 门漏报 8 → 0。真实网络、单课延迟和实际服务器规则未验证。
+
+在 Git 仓库根目录运行 `git worktree add --detach ../JLUiCourse-baseline e2e3238` 创建对照目录（已有就跳过；无提交历史可用上游 8f33337 单独检出放在同路径）。分别在两目录运行 `dotnet restore iCourse.Tests -p:RuntimeIdentifiers=win-x64`。回到优化版，用 PowerShell 7 运行 `$env:JLU_BENCH_ROUNDS='10'; ./scripts/compare-offline.ps1`。可配置 `JLU_BENCH_` 前缀的 COURSES、ROUNDS、LATENCY_MS、BUSY、TIMEOUTS、RELEASE_MS、RETRY_MS。运行全部用例：`dotnet test iCourse.Tests -c Release -p:RuntimeIdentifiers=win-x64`。Windows 独立发布：`dotnet publish iCourse -c Release -r win-x64 --self-contained true -o out/win-x64`。
+
 [![Build](https://github.com/wzyyyyyyy/JLUiCourse/actions/workflows/dotnet.yml/badge.svg)](https://github.com/wzyyyyyyy/JLUiCourse/actions/workflows/dotnet.yml)
 ![downloads](https://img.shields.io/github/downloads/wzyyyyyyy/JLUiCourse/total.svg)
 
@@ -62,7 +79,7 @@ macOS 说明：当前没有 Apple Developer ID 证书，因此生成的是 unsig
 
 - 在选课网站中将目标课程加入收藏，再使用本软件进行选课。
 - 保持网络连接稳定。
-- 账号、密码、日志和“下次不再显示免责声明”配置保存在当前系统用户的应用数据目录中。
+- 数据保存范围见上方优化版说明。
 
 ## 免责声明
 

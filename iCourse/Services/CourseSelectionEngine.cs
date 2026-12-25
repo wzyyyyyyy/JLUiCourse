@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Runtime.ExceptionServices;
 using iCourse.Models;
 
 namespace iCourse.Services;
@@ -19,9 +18,9 @@ public sealed class CourseSelectionEngine
         ArgumentNullException.ThrowIfNull(delay);
         ArgumentNullException.ThrowIfNull(options);
 
-        if (options.LanesPerCourse != 2)
+        if (options.LanesPerCourse != 1)
         {
-            throw new ArgumentOutOfRangeException(nameof(options), "Exactly two lanes are required.");
+            throw new ArgumentOutOfRangeException(nameof(options), "Exactly one lane is required per course.");
         }
 
         if (options.MaxConcurrency is < 1 or > 20)
@@ -54,493 +53,214 @@ public sealed class CourseSelectionEngine
             return Array.Empty<CourseSelectionSnapshot>();
         }
 
-        using var runCancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
-        using var limiter = new SemaphoreSlim(options.MaxConcurrency, options.MaxConcurrency);
-        var runFault = new FirstFault();
-        var courseTasks = new Task<CourseSelectionSnapshot>[courses.Count];
-        for (var index = 0; index < courses.Count; index++)
+        using var run = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var byId = new Dictionary<string, CourseRuntime>(StringComparer.Ordinal);
+        var ready = new Queue<CourseRuntime>();
+        var inputs = new CourseRuntime[courses.Count];
+        for (var i = 0; i < courses.Count; i++)
         {
-            courseTasks[index] = RunCourseWithFaultCancellationAsync(
-                courses[index],
-                transport,
-                limiter,
-                progress,
-                runCancellation,
-                runFault);
-        }
-
-        CourseSelectionSnapshot[]? results = null;
-        try
-        {
-            results = await Task.WhenAll(courseTasks).ConfigureAwait(false);
-        }
-        catch (Exception) when (runFault.HasFault)
-        {
-            // The first non-cancellation fault is rethrown after every course is clean.
-        }
-        finally
-        {
-            runCancellation.Cancel();
-            await ObserveCleanupAsync(Task.WhenAll(courseTasks)).ConfigureAwait(false);
-        }
-
-        runFault.ThrowIfCaptured();
-        return results ?? throw new InvalidOperationException("Selection run completed without results.");
-    }
-
-    private async Task<CourseSelectionSnapshot> RunCourseWithFaultCancellationAsync(
-        Course course,
-        ICourseSelectionTransport transport,
-        SemaphoreSlim limiter,
-        Action<CourseSelectionSnapshot> progress,
-        CancellationTokenSource runCancellation,
-        FirstFault runFault)
-    {
-        try
-        {
-            return await RunCourseAsync(
-                course,
-                transport,
-                limiter,
-                progress,
-                runCancellation,
-                runFault).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (runCancellation.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception exception)
-        {
-            runFault.Capture(exception);
-            runCancellation.Cancel();
-            throw;
-        }
-    }
-
-    private async Task<CourseSelectionSnapshot> RunCourseAsync(
-        Course course,
-        ICourseSelectionTransport transport,
-        SemaphoreSlim limiter,
-        Action<CourseSelectionSnapshot> progress,
-        CancellationTokenSource runCancellation,
-        FirstFault runFault)
-    {
-        using var courseCancellation = CancellationTokenSource.CreateLinkedTokenSource(
-            runCancellation.Token);
-        var runtime = new CourseRuntime(course);
-        var progressPublisher = new ProgressPublisher(progress);
-        var courseFault = new FirstFault();
-        var startSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var lanes = new Task[options.LanesPerCourse];
-
-        for (var lane = 0; lane < lanes.Length; lane++)
-        {
-            lanes[lane] = RunLaneWithFaultCancellationAsync(
-                runtime,
-                progressPublisher,
-                transport,
-                limiter,
-                startSignal.Task,
-                courseCancellation,
-                courseFault,
-                runCancellation,
-                runFault);
-        }
-
-        startSignal.TrySetResult();
-
-        try
-        {
-            await Task.WhenAll(lanes).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (courseCancellation.IsCancellationRequested)
-        {
-            // A winning lane or the caller cancelled every outstanding lane.
-        }
-        catch (Exception) when (courseFault.HasFault)
-        {
-            // The first lane fault is rethrown after its sibling has stopped.
-        }
-        finally
-        {
-            courseCancellation.Cancel();
-            await ObserveCleanupAsync(Task.WhenAll(lanes)).ConfigureAwait(false);
-        }
-
-        courseFault.ThrowIfCaptured();
-        return progressPublisher.Publish(runtime.GetFinalForPublication);
-    }
-
-    private async Task RunLaneWithFaultCancellationAsync(
-        CourseRuntime runtime,
-        ProgressPublisher progressPublisher,
-        ICourseSelectionTransport transport,
-        SemaphoreSlim limiter,
-        Task startSignal,
-        CancellationTokenSource courseCancellation,
-        FirstFault courseFault,
-        CancellationTokenSource runCancellation,
-        FirstFault runFault)
-    {
-        try
-        {
-            await RunLaneAsync(
-                runtime,
-                progressPublisher,
-                transport,
-                limiter,
-                startSignal,
-                courseCancellation).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (courseCancellation.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception exception)
-        {
-            courseFault.Capture(exception);
-            runFault.Capture(exception);
-            courseCancellation.Cancel();
-            runCancellation.Cancel();
-            throw;
-        }
-    }
-
-    private async Task RunLaneAsync(
-        CourseRuntime runtime,
-        ProgressPublisher progressPublisher,
-        ICourseSelectionTransport transport,
-        SemaphoreSlim limiter,
-        Task startSignal,
-        CancellationTokenSource courseCancellation)
-    {
-        var token = courseCancellation.Token;
-        var retryCount = 0;
-        await startSignal.ConfigureAwait(false);
-
-        while (true)
-        {
-            await limiter.WaitAsync(token).ConfigureAwait(false);
-            var beganAttempt = false;
-            TimeSpan wait;
-
-            try
+            var course = courses[i];
+            if (!byId.TryGetValue(course.CourseId, out var runtime))
             {
-                if (!progressPublisher.TryPublish(
-                        () =>
-                        {
-                            if (!runtime.TryBeginAttempt(out var racing))
-                            {
-                                return null;
-                            }
+                runtime = new CourseRuntime(course, progress);
+                byId.Add(course.CourseId, runtime);
+                ready.Enqueue(runtime);
+            }
 
-                            beganAttempt = true;
-                            return racing;
-                        }))
+            inputs[i] = runtime;
+        }
+
+        // Only this dispatcher mutates course state. Each course is either queued,
+        // sending, waiting, or final. Even synchronous retries join the FIFO tail.
+        var pending = new List<Task<Completion>>();
+        var sending = 0;
+        var cooldowns = 0;
+        try
+        {
+            while (ready.Count != 0 || pending.Count != 0)
+            {
+                run.Token.ThrowIfCancellationRequested();
+                // Process replies before refilling slots: in particular a synchronous
+                // 429 must close admission before we start the next course.
+                var completed = pending.FirstOrDefault(task => task.IsCompleted);
+                if (completed is null)
                 {
-                    return;
+                    if (cooldowns == 0 && sending < options.MaxConcurrency && ready.TryDequeue(out var next))
+                    {
+                        next.BeginAttempt();
+                        run.Token.ThrowIfCancellationRequested();
+                        pending.Add(SendAsync(next, transport, run.Token));
+                        sending++;
+                        continue;
+                    }
+
+                    completed = await Task.WhenAny(pending).ConfigureAwait(false);
                 }
 
-                CourseSelectionAttempt attempt;
-                try
+                pending.Remove(completed);
+                var completion = await completed.ConfigureAwait(false);
+                var current = completion.Runtime;
+                if (completion.Attempt is not { } attempt)
                 {
-                    attempt = await transport.SendAsync(runtime.Course, token).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (token.IsCancellationRequested)
-                {
-                    throw;
-                }
-                catch (Exception exception)
-                {
-                    attempt = new CourseSelectionAttempt(null, "", Error: exception.Message);
-                }
-                finally
-                {
-                    progressPublisher.Execute(runtime.EndAttempt);
-                    beganAttempt = false;
+                    if (completion.SharedCooldown)
+                    {
+                        cooldowns--;
+                    }
+
+                    ready.Enqueue(current);
+                    continue;
                 }
 
+                sending--;
                 var classification = classifier.Classify(attempt);
-                var outcome = progressPublisher.Execute(() =>
-                    runtime.ProcessClassification(
-                        classification,
-                        options.UnknownResponseLimit));
-
-                if (outcome == ClassificationOutcome.Finalized)
+                if (current.TryFinish(classification, options.UnknownResponseLimit))
                 {
-                    courseCancellation.Cancel();
-                    return;
+                    continue;
                 }
 
-                if (outcome == ClassificationOutcome.AlreadyFinal)
+                var limited = classification.Decision == CourseSelectionDecision.RateLimited;
+                var wait = current.GetDelay(delay, classification, attempt.Error is not null);
+                if (limited)
                 {
-                    return;
+                    // Each Retry-After starts now, including those from requests already
+                    // in flight. All timers overlap; the last expiry reopens admission.
+                    cooldowns++;
                 }
 
-                retryCount++;
-                wait = classification.Decision == CourseSelectionDecision.RateLimited
-                    ? delay.GetRateLimitDelay(classification.RetryAfter, retryCount)
-                    : attempt.Error is null
-                        ? delay.GetTransientDelay()
-                        : delay.GetNetworkDelay(retryCount);
-
-                if (!progressPublisher.TryPublish(
-                        () => runtime.TryCreateRetrySnapshot(
-                            classification.Reason,
-                            out var retrying)
-                            ? retrying
-                            : null))
-                {
-                    return;
-                }
+                pending.Add(WaitAsync(current, wait, limited, run.Token));
+                current.Publish(CourseSelectionState.BackingOff, classification.Reason);
             }
-            finally
-            {
-                if (beganAttempt)
-                {
-                    progressPublisher.Execute(runtime.EndAttempt);
-                }
-
-                limiter.Release();
-            }
-
-            await delay.WaitAsync(wait, token).ConfigureAwait(false);
         }
-    }
-
-    private static async Task ObserveCleanupAsync(Task task)
-    {
-        try
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
-            await task.ConfigureAwait(false);
+            // Publish cancellation only after outstanding transports and waits stop.
         }
         catch
         {
-            // Faults are captured before cancellation and rethrown after cleanup.
+            run.Cancel();
+            try
+            {
+                await Task.WhenAll(pending).ConfigureAwait(false);
+            }
+            catch
+            {
+                // Keep the original dispatcher fault, not a sibling's cleanup error.
+            }
+
+            throw;
+        }
+
+        run.Cancel();
+        try
+        {
+            await Task.WhenAll(pending).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+        }
+
+        return inputs.Select(runtime => runtime.Final ??
+            runtime.Publish(CourseSelectionState.Cancelled, "已停止")).ToArray();
+    }
+
+    private static async Task<Completion> SendAsync(
+        CourseRuntime runtime, ICourseSelectionTransport transport, CancellationToken token)
+    {
+        try
+        {
+            var attempt = await transport.SendAsync(runtime.Course, token).ConfigureAwait(false);
+            return new Completion(runtime, attempt);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            return new Completion(runtime, new CourseSelectionAttempt(null, "", Error: exception.Message));
         }
     }
 
-    private enum ClassificationOutcome
+    private async Task<Completion> WaitAsync(
+        CourseRuntime runtime, TimeSpan wait, bool limited, CancellationToken token)
     {
-        Continue,
-        Finalized,
-        AlreadyFinal
+        await delay.WaitAsync(wait, token).ConfigureAwait(false);
+        return new Completion(runtime, null, limited);
     }
 
-    private sealed class CourseRuntime(Course course)
+    private sealed record Completion(
+        CourseRuntime Runtime, CourseSelectionAttempt? Attempt, bool SharedCooldown = false);
+
+    private sealed class CourseRuntime(Course course, Action<CourseSelectionSnapshot> progress)
     {
-        private readonly object sync = new();
         private readonly Stopwatch stopwatch = Stopwatch.StartNew();
         private int attempts;
-        private int inFlight;
+        private long version;
+        private int networkFailures;
+        private int rateLimits;
         private string? unknownReason;
         private int unknownCount;
-        private CourseSelectionSnapshot? finalSnapshot;
-        private bool finalPublished;
 
         public Course Course { get; } = course;
+        public CourseSelectionSnapshot? Final { get; private set; }
 
-        public bool TryBeginAttempt(out CourseSelectionSnapshot snapshot)
+        public void BeginAttempt()
         {
-            lock (sync)
+            attempts++;
+            Publish(CourseSelectionState.Racing, "正在尝试");
+        }
+
+        public TimeSpan GetDelay(
+            ICourseSelectionDelay policy, CourseSelectionClassification classification, bool networkError)
+        {
+            var limited = classification.Decision == CourseSelectionDecision.RateLimited;
+            rateLimits = limited ? rateLimits + 1 : 0;
+            networkFailures = !limited && networkError ? networkFailures + 1 : 0;
+            return limited
+                ? policy.GetRateLimitDelay(classification.RetryAfter, rateLimits)
+                : networkError
+                    ? policy.GetNetworkDelay(networkFailures)
+                    : policy.GetTransientDelay();
+        }
+
+        public bool TryFinish(CourseSelectionClassification classification, int unknownLimit)
+        {
+            var reason = classification.Reason;
+            if (classification.IsUnknown)
             {
-                if (finalSnapshot is not null)
-                {
-                    snapshot = null!;
-                    return false;
-                }
-
-                attempts++;
-                inFlight++;
-                snapshot = CreateSnapshot(CourseSelectionState.Racing, "正在尝试");
-                return true;
+                unknownCount = string.Equals(unknownReason, reason, StringComparison.Ordinal)
+                    ? unknownCount + 1 : 1;
+                unknownReason = reason;
             }
-        }
-
-        public void EndAttempt()
-        {
-            lock (sync)
+            else
             {
-                inFlight--;
+                unknownCount = 0;
+                unknownReason = null;
             }
-        }
 
-        public ClassificationOutcome ProcessClassification(
-            CourseSelectionClassification classification,
-            int unknownResponseLimit)
-        {
-            lock (sync)
+            if (classification.Decision == CourseSelectionDecision.Success)
             {
-                if (finalSnapshot is not null)
-                {
-                    return ClassificationOutcome.AlreadyFinal;
-                }
-
-                if (classification.IsUnknown)
-                {
-                    unknownCount = string.Equals(
-                        unknownReason,
-                        classification.Reason,
-                        StringComparison.Ordinal)
-                        ? unknownCount + 1
-                        : 1;
-                    unknownReason = classification.Reason;
-
-                    if (unknownCount >= unknownResponseLimit)
-                    {
-                        finalSnapshot = CreateSnapshot(
-                            CourseSelectionState.Failed,
-                            classification.Reason);
-                        return ClassificationOutcome.Finalized;
-                    }
-                }
-                else
-                {
-                    unknownReason = null;
-                    unknownCount = 0;
-                }
-
-                if (classification.Decision == CourseSelectionDecision.Success)
-                {
-                    finalSnapshot = CreateSnapshot(
-                        CourseSelectionState.Succeeded,
-                        classification.Reason);
-                    return ClassificationOutcome.Finalized;
-                }
-
-                if (classification.Decision == CourseSelectionDecision.TerminalFailure)
-                {
-                    finalSnapshot = CreateSnapshot(
-                        CourseSelectionState.Failed,
-                        classification.Reason);
-                    return ClassificationOutcome.Finalized;
-                }
-
-                return ClassificationOutcome.Continue;
+                Publish(CourseSelectionState.Succeeded, reason);
             }
-        }
-
-        public bool TryCreateRetrySnapshot(
-            string reason,
-            out CourseSelectionSnapshot snapshot)
-        {
-            lock (sync)
+            else if (classification.Decision == CourseSelectionDecision.TerminalFailure || unknownCount >= unknownLimit)
             {
-                if (finalSnapshot is not null)
-                {
-                    snapshot = null!;
-                    return false;
-                }
-
-                var state = inFlight > 0
-                    ? CourseSelectionState.Racing
-                    : CourseSelectionState.BackingOff;
-                snapshot = CreateSnapshot(state, reason);
-                return true;
+                Publish(CourseSelectionState.Failed, reason);
             }
+
+            return Final is not null;
         }
 
-        public CourseSelectionSnapshot GetFinalForPublication()
+        public CourseSelectionSnapshot Publish(CourseSelectionState state, string reason)
         {
-            lock (sync)
+            var snapshot = new CourseSelectionSnapshot(
+                Course.CourseId, Course.Name, state, attempts, stopwatch.Elapsed, reason, ++version);
+            if (snapshot.IsFinal)
             {
-                finalSnapshot ??= CreateSnapshot(
-                    CourseSelectionState.Cancelled,
-                    "已停止");
-                if (finalPublished)
-                {
-                    throw new InvalidOperationException("Final progress was already published.");
-                }
-
-                finalPublished = true;
-                return finalSnapshot;
+                Final = snapshot;
             }
-        }
 
-        private CourseSelectionSnapshot CreateSnapshot(
-            CourseSelectionState state,
-            string result) =>
-            new(
-                Course.CourseId,
-                Course.Name,
-                state,
-                attempts,
-                stopwatch.Elapsed,
-                result,
-                0);
-    }
-
-    private sealed class ProgressPublisher(Action<CourseSelectionSnapshot> progress)
-    {
-        private readonly object sync = new();
-        private long version;
-
-        public void Execute(Action action)
-        {
-            lock (sync)
-            {
-                action();
-            }
-        }
-
-        public TResult Execute<TResult>(Func<TResult> action)
-        {
-            lock (sync)
-            {
-                return action();
-            }
-        }
-
-        public bool TryPublish(Func<CourseSelectionSnapshot?> snapshotFactory)
-        {
-            lock (sync)
-            {
-                var snapshot = snapshotFactory();
-                if (snapshot is null)
-                {
-                    return false;
-                }
-
-                PublishCore(snapshot);
-                return true;
-            }
-        }
-
-        public CourseSelectionSnapshot Publish(
-            Func<CourseSelectionSnapshot> snapshotFactory)
-        {
-            lock (sync)
-            {
-                return PublishCore(snapshotFactory());
-            }
-        }
-
-        private CourseSelectionSnapshot PublishCore(CourseSelectionSnapshot snapshot)
-        {
-            var versioned = snapshot with { Version = ++version };
-            progress(versioned);
-            return versioned;
-        }
-    }
-
-    private sealed class FirstFault
-    {
-        private ExceptionDispatchInfo? captured;
-
-        public bool HasFault => Volatile.Read(ref captured) is not null;
-
-        public void Capture(Exception exception)
-        {
-            Interlocked.CompareExchange(
-                ref captured,
-                ExceptionDispatchInfo.Capture(exception),
-                null);
-        }
-
-        public void ThrowIfCaptured()
-        {
-            Volatile.Read(ref captured)?.Throw();
+            progress(snapshot);
+            return snapshot;
         }
     }
 }
