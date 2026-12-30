@@ -7,6 +7,16 @@ namespace iCourse.Tests.Helpers;
 
 public sealed class HttpTests
 {
+    [Fact]
+    public async Task AmbiguousBatchWriteIsNeverReplayed()
+    {
+        var handler = new FailureHandler(HttpStatusCode.ServiceUnavailable);
+        using var logger = CreateLogger();
+        using var client = new Http(TimeSpan.FromSeconds(5), logger, handler);
+        await Assert.ThrowsAsync<HttpRequestException>(() => client.HttpPostOnceAsync("test", null));
+        Assert.Equal(1, handler.Calls);
+    }
+
     [Theory]
     [InlineData(HttpStatusCode.BadRequest, 1)]
     [InlineData(HttpStatusCode.Unauthorized, 1)]

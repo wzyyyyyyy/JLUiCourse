@@ -104,6 +104,18 @@ public sealed class MainWindowLayoutTests
     }
 
     [Fact]
+    public void LoginControl_ManualBatchChoiceRemainsReachable()
+    {
+        var elements = LoadView("LoginControl.axaml").Descendants().ToArray();
+        var toggle = Assert.Single(elements, e => e.Name.LocalName == "CheckBox" &&
+            AttributeOrDefault(e, "Content") == "自动选择批次");
+        Assert.Equal("{Binding AutoSelectBatch, Mode=TwoWay}", Attribute(toggle, "IsChecked"));
+        var change = Button(elements.Where(e => e.Name.LocalName == "Button").ToArray(), "切换批次");
+        Assert.Equal("{Binding SwitchBatchCommand}", Attribute(change, "Command"));
+        Assert.NotNull(typeof(iCourse.ViewModels.MainWindowViewModel).GetProperty("SwitchBatchCommand"));
+    }
+
+    [Fact]
     public void LoginControl_ExposesScavengeModeToggle()
     {
         var document = LoadView("LoginControl.axaml");

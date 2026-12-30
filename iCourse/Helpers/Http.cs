@@ -107,11 +107,15 @@ internal sealed class Http : HttpClient
     public Task<string> HttpPostAsync(string url, HttpContent? content, CancellationToken token = default) =>
         SendWithRetryAsync(HttpMethod.Post, url, content, token);
 
+    internal Task<string> HttpPostOnceAsync(string url, HttpContent? content, CancellationToken token = default) =>
+        SendWithRetryAsync(HttpMethod.Post, url, content, token, 1);
+
     private async Task<string> SendWithRetryAsync(
         HttpMethod method,
         string url,
         HttpContent? content,
-        CancellationToken token)
+        CancellationToken token,
+        int maxAttempts = MaxAttempts)
     {
         for (var attempt = 1; ; attempt++)
         {
@@ -132,7 +136,7 @@ internal sealed class Http : HttpClient
                 response.EnsureSuccessStatusCode();
                 return await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
             }
-            catch (Exception ex) when (attempt < MaxAttempts && !token.IsCancellationRequested && IsTransient(ex))
+            catch (Exception ex) when (attempt < maxAttempts && !token.IsCancellationRequested && IsTransient(ex))
             {
                 logger.WriteLine($"请求暂时失败 ({ex.GetType().Name})，准备第 {attempt} 次重试。");
             }

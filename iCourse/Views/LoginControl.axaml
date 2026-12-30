@@ -11,8 +11,12 @@
         <TextBox Text="{Binding Password, Mode=TwoWay}" PasswordChar="*" />
 
         <CheckBox Content="自动选择批次"
+                  IsEnabled="{Binding !IsSelectionRunning}"
                   Foreground="White"
                   IsChecked="{Binding AutoSelectBatch, Mode=TwoWay}" />
+        <Button Content="切换批次" Height="32"
+                IsVisible="{Binding IsBatchPickerVisible}"
+                Command="{Binding SwitchBatchCommand}" />
         <CheckBox Content="自动登录"
                   IsEnabled="{Binding SupportsAutoLogin}"
                   ToolTip.Tip="仅 Windows 支持加密保存密码并自动登录。"
@@ -31,7 +35,7 @@
           <TextBlock Text="优先教学班 ID（可选）" Foreground="White" Margin="0,4,0,0" />
           <TextBox Text="{Binding PriorityCourseId, Mode=TwoWay}" />
           <CheckBox IsChecked="{Binding UseFavoriteCache, Mode=TwoWay}"
-                    ToolTip.Tip="收藏变更可能尚未同步。需要最新列表时请关闭。">
+                    ToolTip.Tip="启用后，同批次 5 秒内可复用收藏。主动停止再开始时，较旧快照需确认。改收藏后请关闭。">
             <TextBlock Text="短时复用保活收藏（实验）" Foreground="White" FontSize="13" TextWrapping="Wrap" />
           </CheckBox>
         </StackPanel>

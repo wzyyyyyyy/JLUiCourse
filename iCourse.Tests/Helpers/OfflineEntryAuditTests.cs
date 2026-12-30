@@ -189,17 +189,141 @@ public sealed class OfflineEntryAuditTests(ITestOutputHelper output)
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StopAndRestart_ReusesForegroundReadRepeatedlyWithoutRenewingItsAge(bool enabled)
+    {
+        Action? stop = null;
+        var handler = new OfflineHandler((path, _) =>
+        {
+            if (path == Submit) stop?.Invoke();
+            return Task.FromResult(Ok(path == Favorites ? OneFavorite : Success));
+        });
+        using var fixture = new Fixture(handler);
+        fixture.Api.UseFavoriteCache = enabled;
+        stop = fixture.Api.StopSelectClass;
+        await fixture.RunAsync();
+        fixture.Time.Advance(TimeSpan.FromSeconds(4));
+        await fixture.RunAsync();
+        await fixture.RunAsync();
+        Assert.All(fixture.Completed, result => Assert.True(result.WasCancelled));
+        Assert.Equal([Favorites, Submit, Submit, Submit], handler.Requests.Select(r => r.Path));
+        fixture.Time.Advance(TimeSpan.FromSeconds(1));
+        stop = null;
+        await fixture.RunAsync();
+        Assert.Equal(enabled ? 1 : 0, fixture.Dialogs.Calls);
+        Assert.Equal([Favorites, Submit], handler.Requests.Skip(4).Select(r => r.Path));
+    }
+
+    [Theory]
+    [InlineData("accept")]
+    [InlineData("decline")]
+    [InlineData("close")]
+    [InlineData("stop")]
+    [InlineData("changed")]
+    [InlineData("expired")]
+    [InlineData("too-old")]
+    public async Task Restart_OnlyConfirmedUnchangedSnapshotCanResume(string scenario)
+    {
+        Action? stop = null;
+        var handler = new OfflineHandler((path, _) =>
+        {
+            if (path == Submit) stop?.Invoke();
+            return Task.FromResult(Ok(path == Favorites ? OneFavorite : Success));
+        });
+        using var fixture = new Fixture(handler);
+        fixture.Api.UseFavoriteCache = true;
+        stop = fixture.Api.StopSelectClass;
+        await fixture.RunAsync();
+        stop = null;
+        handler.Requests.Clear();
+        fixture.Time.Advance(TimeSpan.FromMinutes(scenario == "too-old" ? 15 : 10));
+        fixture.Dialogs.Confirm = async () =>
+        {
+            if (scenario == "close") throw new OperationCanceledException();
+            if (scenario == "stop") fixture.Api.StopSelectClass();
+            if (scenario == "changed") await fixture.Api.RefreshFavoritesAsync(CancellationToken.None);
+            if (scenario == "expired") fixture.Time.Advance(TimeSpan.FromMinutes(5));
+            return scenario != "decline";
+        };
+        await fixture.RunAsync();
+        Assert.Equal(scenario == "too-old" ? 0 : 1, fixture.Dialogs.Calls);
+        if (scenario == "accept") Assert.Equal(Submit, Assert.Single(handler.Requests).Path);
+        else if (scenario is "decline" or "too-old")
+            Assert.Equal([Favorites, Submit], handler.Requests.Select(r => r.Path));
+        else
+        {
+            Assert.True(fixture.Completed.Last().WasCancelled);
+            Assert.DoesNotContain(handler.Requests, r => r.Path == Submit);
+        }
+    }
+
+    [Fact]
+    public async Task ActivePoll_RefreshesSnapshotAndTransientErrorDoesNotEraseIt()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reads = 0;
+        var handler = new OfflineHandler(async (path, token) =>
+        {
+            if (path == Favorites) return (++reads) switch
+            {
+                1 => Ok(OneFavorite),
+                2 => Ok(OneFavorite.Replace("fake-id", "updated")),
+                _ => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+            };
+            if (entered.TrySetResult()) await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            return Ok(Success);
+        });
+        using var fixture = new Fixture(handler);
+        fixture.Api.UseFavoriteCache = true;
+        var run = fixture.RunAsync();
+        try
+        {
+            await entered.Task.WaitAsync(Deadline);
+            fixture.Time.Advance(TimeSpan.FromMinutes(20));
+            Assert.True(await fixture.Api.RefreshFavoritesAsync(CancellationToken.None));
+            Assert.True(await fixture.Api.RefreshFavoritesAsync(CancellationToken.None));
+        }
+        finally { fixture.Api.StopSelectClass(); await run; }
+        var afterPoll = reads; // HTTP 503 can incur transport retries.
+        await fixture.RunAsync();
+        Assert.Equal(afterPoll, reads);
+        Assert.Equal("updated", fixture.Snapshots.Last().CourseId);
+        Assert.Equal(CourseSelectionState.Succeeded, fixture.Snapshots.Last().State);
+    }
+
+    [Fact]
+    public async Task Restart_DoesNotReuseAlreadySucceededCourses()
+    {
+        var two = $$"""{"code":200,"data":[{{ValidCourse}},{{ValidCourse.Replace("fake-id", "other")}}]}""";
+        Action? stop = null;
+        var sends = 0;
+        var handler = new OfflineHandler((path, _) =>
+        {
+            if (path == Submit && ++sends == 2) stop?.Invoke();
+            return Task.FromResult(Ok(path == Favorites ? two : Success));
+        });
+        using var fixture = new Fixture(handler);
+        stop = fixture.Api.StopSelectClass;
+        await fixture.RunAsync();
+        await fixture.RunAsync();
+        Assert.Equal([Favorites, Submit, Submit, Submit], handler.Requests.Select(r => r.Path));
+        Assert.Equal("other", fixture.Snapshots.Last().CourseId);
+    }
+
+    [Theory]
     [InlineData("disabled")]
     [InlineData("expired")]
     [InlineData("batch")]
     [InlineData("changed")]
     [InlineData("failure")]
+    [InlineData("empty")]
+    [InlineData("invalid")]
     [InlineData("toggle")]
     public async Task StartSelectClassAsync_UnusablePollCache_FetchesAgain(string scenario)
     {
-        var fail = false;
-        var handler = new OfflineHandler((path, _) => Task.FromResult(Ok(path == Favorites
-            ? fail ? "<html>维护</html>" : OneFavorite : Success)));
+        var response = OneFavorite;
+        var handler = new OfflineHandler((path, _) => Task.FromResult(Ok(path == Favorites ? response : Success)));
         using var fixture = new Fixture(handler);
         fixture.Api.UseFavoriteCache = scenario != "disabled";
         Assert.True(await fixture.Api.RefreshFavoritesAsync(CancellationToken.None));
@@ -209,9 +333,16 @@ public sealed class OfflineEntryAuditTests(ITestOutputHelper output)
             case "batch": fixture.Batch.batchId = "different"; break;
             case "changed": await fixture.Api.AddToFavoritesAsync(new Course { CourseId = "new", SecretVal = "s" }); break;
             case "failure":
-                fail = true;
+            case "empty":
+            case "invalid":
+                response = scenario switch
+                {
+                    "empty" => """{"code":200,"data":[]}""",
+                    "invalid" => """{"code":200,"data":[{}]}""",
+                    _ => "<html>维护</html>"
+                };
                 Assert.True(await fixture.Api.RefreshFavoritesAsync(CancellationToken.None));
-                fail = false;
+                response = OneFavorite;
                 break;
             case "toggle":
                 fixture.Api.UseFavoriteCache = false;
@@ -294,6 +425,7 @@ public sealed class OfflineEntryAuditTests(ITestOutputHelper output)
         public BatchInfo Batch { get; } = new() { batchId = "test" };
         public ManualClock Time { get; } = new();
         public FakeLifetime Lifetime { get; } = new();
+        public FakeDialogs Dialogs { get; } = new();
         public ConcurrentQueue<SessionExpiredMessage> Expired { get; } = new();
         public ConcurrentQueue<CourseSelectionRunStartedMessage> Started { get; } = new();
         public ConcurrentQueue<SystemBannerMessage> Banners { get; } = new();
@@ -306,7 +438,7 @@ public sealed class OfflineEntryAuditTests(ITestOutputHelper output)
             var paths = new FakeAppPaths(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")));
             logger = new Logger(paths); // No file sink or credential load in these tests.
             http = new Http(Deadline, logger, handler);
-            Api = new JLUiCourseApi(logger, new UserCredentials(paths), new FakeDialogs(), Lifetime,
+            Api = new JLUiCourseApi(logger, new UserCredentials(paths), Dialogs, Lifetime,
                 new CourseSelectionEngine(new CourseSelectionResponseClassifier(),
                     new AggressiveCourseSelectionDelay(), new CourseSelectionOptions()), messenger) { Clock = Time };
             typeof(JLUiCourseApi).GetField("client", PrivateInstance)!.SetValue(Api, http);
@@ -361,6 +493,14 @@ public sealed class OfflineEntryAuditTests(ITestOutputHelper output)
 
     private sealed class FakeDialogs : IDialogService
     {
+        public int Calls { get; private set; }
+        public Func<Task<bool>> Confirm { get; set; } = () => Task.FromResult(false);
+        public Task<bool> ConfirmReuseAsync(IReadOnlyList<Course> courses, TimeSpan age, CancellationToken token)
+        {
+            Calls++;
+            return Confirm();
+        }
+
         public Task ShowMessageAsync(string title, string message) => Task.CompletedTask;
         public Task<string?> ShowCaptchaAsync(string base64Image) => Task.FromResult<string?>(null);
         public Task<BatchInfo?> SelectBatchAsync(IReadOnlyList<BatchInfo> batches) => Task.FromResult<BatchInfo?>(null);
