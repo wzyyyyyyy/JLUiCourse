@@ -152,7 +152,7 @@ internal sealed class Http : HttpClient
 
     private static bool IsTransient(Exception exception) => exception is TaskCanceledException
         or HttpRequestException { StatusCode: null or HttpStatusCode.RequestTimeout }
-        || exception is HttpRequestException { StatusCode: { } status } && (int)status is >= 500 and <= 599;
+        || (exception is HttpRequestException { StatusCode: { } status } && (int)status is >= 500 and <= 599);
 
     private void ApplyDynamicHeaders(HttpRequestMessage request)
     {

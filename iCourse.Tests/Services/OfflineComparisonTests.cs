@@ -97,35 +97,11 @@ public sealed class OfflineComparisonTests(ITestOutputHelper output)
 
         public async Task<CourseSelectionAttempt> SendAsync(Course course, CancellationToken token)
         {
-            var id = course.CourseId;
             CourseSelectionAttempt response;
             lock (calls)
             {
-                var now = Clock.Elapsed.TotalMilliseconds;
-                if (++Requests == 1) FirstMs = now;
-                if (Requests <= waveSize) FirstWave.Add(id);
-                if (!calls.TryGetValue(id, out var previous))
-                {
-                    previous = (0, now);
-                    LastFirstMs = now;
-                }
-                calls[id] = (previous.Count + 1, previous.Start);
-                if (load is null)
-                {
-                    response = Accepted.Add(id) ? Success : Capacity;
-                }
-                else if (previous.Count < load.Busy) response = Overload;
-                else if (previous.Count < load.Busy + load.Timeouts) response = TimeoutError;
-                else if (now - previous.Start < load.ReleaseMs) response = Capacity;
-                else
-                {
-                    Accepted.Add(id); // repeated successful submits are idempotent
-                    response = Success;
-                }
-                if (response == Overload) Busy++;
-                if (response == TimeoutError) Timeouts++;
-                if (response == Capacity) Full++;
-                if (load is null && Requests == waveSize) ready.TrySetResult();
+                response = RecordRequest(course.CourseId);
+                RecordResponse(response);
             }
 
             if (load is not null) await Task.Delay(load.LatencyMs, token);
@@ -141,6 +117,35 @@ public sealed class OfflineComparisonTests(ITestOutputHelper output)
                 }
             }
             return response;
+        }
+
+        private CourseSelectionAttempt RecordRequest(string id)
+        {
+            var now = Clock.Elapsed.TotalMilliseconds;
+            if (++Requests == 1) FirstMs = now;
+            if (Requests <= waveSize) FirstWave.Add(id);
+            if (!calls.TryGetValue(id, out var previous))
+            {
+                previous = (0, now);
+                LastFirstMs = now;
+            }
+
+            calls[id] = (previous.Count + 1, previous.Start);
+            if (load is null) return Accepted.Add(id) ? Success : Capacity;
+            if (previous.Count < load.Busy) return Overload;
+            if (previous.Count < load.Busy + load.Timeouts) return TimeoutError;
+            if (now - previous.Start < load.ReleaseMs) return Capacity;
+
+            Accepted.Add(id); // repeated successful submits are idempotent
+            return Success;
+        }
+
+        private void RecordResponse(CourseSelectionAttempt response)
+        {
+            if (response == Overload) Busy++;
+            if (response == TimeoutError) Timeouts++;
+            if (response == Capacity) Full++;
+            if (load is null && Requests == waveSize) ready.TrySetResult();
         }
     }
 

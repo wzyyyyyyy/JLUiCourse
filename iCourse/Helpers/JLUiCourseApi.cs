@@ -274,33 +274,8 @@ public class JLUiCourseApi(
             runToken.ThrowIfCancellationRequested();
             var favorites = cached ?? await ReadAndCacheAsync(activeClient, batchId, runToken);
             runToken.ThrowIfCancellationRequested();
-            long generation;
-            lock (cacheGate)
-            {
-                if (sessionExpired || activeClient != client || batchId != batch?.batchId)
-                    throw new OperationCanceledException();
-                generation = cacheGeneration;
-                stoppedAt = null;
-            }
-            var priority = PriorityCourseId?.Trim();
-            var courses = favorites.Courses;
-            if (!string.IsNullOrEmpty(priority))
-            {
-                courses = courses.OrderByDescending(course => course.CourseId == priority).ToList();
-            }
-
-            messenger.Send(new CourseSelectionRunStartedMessage(
-                courses.Select(CourseSelectionSnapshot.Waiting).ToList()));
-            if (favorites.Invalid > 0 || favorites.Duplicates > 0)
-            {
-                messenger.Send(new SystemBannerMessage(
-                    $"已跳过无效收藏 {favorites.Invalid} 条、重复收藏 {favorites.Duplicates} 条，剩余 {courses.Count} 条可选",
-                    SystemBannerSeverity.Warning));
-            }
-            else if (courses.Count == 0)
-            {
-                messenger.Send(new SystemBannerMessage("收藏中没有可选课程", SystemBannerSeverity.Warning));
-            }
+            var generation = BeginSelectionCacheRun(activeClient, batchId);
+            var courses = PrepareSelectionCourses(favorites);
             if (courses.Count == 0) return;
 
             transport = new TimedTransport(activeClient, batchId, elapsed, ExpireSession);
@@ -312,19 +287,7 @@ public class JLUiCourseApi(
                 runToken);
 
             wasCancelled = runToken.IsCancellationRequested;
-            lock (cacheGate)
-            {
-                if (generation == cacheGeneration && cache != null)
-                {
-                    if (wasCancelled)
-                    {
-                        stoppedAt = Clock.GetTimestamp();
-                        foreach (var result in results)
-                            if (result.State == CourseSelectionState.Succeeded) succeeded.Add(result.CourseId);
-                    }
-                    else InvalidateFavorites();
-                }
-            }
+            UpdateSelectionCache(generation, results, wasCancelled);
             LogSelectionResults(results, wasCancelled);
         }
         catch (OperationCanceledException)
@@ -364,6 +327,60 @@ public class JLUiCourseApi(
     }
 
     public void StopSelectClass() => runGuard.Cancel();
+
+    private void EnsureCurrentBatch(Http http, string batchId)
+    {
+        if (sessionExpired || http != client || batchId != batch?.batchId)
+            throw new OperationCanceledException();
+    }
+
+    private long BeginSelectionCacheRun(Http http, string batchId)
+    {
+        lock (cacheGate)
+        {
+            EnsureCurrentBatch(http, batchId);
+            stoppedAt = null;
+            return cacheGeneration;
+        }
+    }
+
+    private List<Course> PrepareSelectionCourses(Favorites favorites)
+    {
+        var priority = PriorityCourseId?.Trim();
+        var courses = favorites.Courses;
+        if (!string.IsNullOrEmpty(priority))
+            courses = courses.OrderByDescending(course => course.CourseId == priority).ToList();
+
+        messenger.Send(new CourseSelectionRunStartedMessage(
+            courses.Select(CourseSelectionSnapshot.Waiting).ToList()));
+        if (favorites.Invalid > 0 || favorites.Duplicates > 0)
+        {
+            messenger.Send(new SystemBannerMessage(
+                $"已跳过无效收藏 {favorites.Invalid} 条、重复收藏 {favorites.Duplicates} 条，剩余 {courses.Count} 条可选",
+                SystemBannerSeverity.Warning));
+        }
+        else if (courses.Count == 0)
+        {
+            messenger.Send(new SystemBannerMessage("收藏中没有可选课程", SystemBannerSeverity.Warning));
+        }
+        return courses;
+    }
+
+    private void UpdateSelectionCache(long generation, IReadOnlyList<CourseSelectionSnapshot> results, bool wasCancelled)
+    {
+        lock (cacheGate)
+        {
+            if (generation != cacheGeneration || cache == null) return;
+            if (!wasCancelled)
+            {
+                InvalidateFavorites();
+                return;
+            }
+            stoppedAt = Clock.GetTimestamp();
+            foreach (var result in results)
+                if (result.State == CourseSelectionState.Succeeded) succeeded.Add(result.CourseId);
+        }
+    }
 
     private void LogSelectionResults(
         IReadOnlyList<CourseSelectionSnapshot> results,
@@ -583,6 +600,11 @@ public class JLUiCourseApi(
         }
 
         token.ThrowIfCancellationRequested();
+        return ParseFavoritesResponse(response);
+    }
+
+    private static Favorites ParseFavoritesResponse(string response)
+    {
         if (response.TrimStart().StartsWith('<'))
         {
             if (IsLoginForm(response)) throw new SessionExpiredException();
@@ -614,22 +636,25 @@ public class JLUiCourseApi(
         }
     }
 
+    private CachedFavorites? GetReusableEntryLocked(Http http, string batchId)
+    {
+        if (cache == null || pendingChanges != 0) return null;
+        if (!useFavoriteCache && (stoppedAt is not long stop || Clock.GetElapsedTime(stop) >= CacheLifetime))
+            return null;
+        if (cache.Client == http && cache.BatchId == batchId) return cache;
+        InvalidateFavorites();
+        return null;
+    }
+
     private async Task<Favorites?> TryReuseFavoritesAsync(Http http, string batchId, CancellationToken token)
     {
-        CachedFavorites entry;
+        CachedFavorites? entry;
         Favorites remaining;
         TimeSpan age;
         lock (cacheGate)
         {
-            if (cache == null || pendingChanges != 0) return null;
-            if (!useFavoriteCache && (stoppedAt is not long stop || Clock.GetElapsedTime(stop) >= CacheLifetime))
-                return null;
-            entry = cache;
-            if (entry.Client != http || entry.BatchId != batchId)
-            {
-                InvalidateFavorites();
-                return null;
-            }
+            entry = GetReusableEntryLocked(http, batchId);
+            if (entry == null) return null;
             remaining = entry.Value with { Courses = entry.Value.Courses.Where(c => !succeeded.Contains(c.CourseId)).ToList() };
             if (remaining.Courses.Count == 0) return null;
             age = Clock.GetElapsedTime(entry.Timestamp);
@@ -641,8 +666,7 @@ public class JLUiCourseApi(
         token.ThrowIfCancellationRequested();
         lock (cacheGate)
         {
-            if (sessionExpired || http != client || batchId != batch?.batchId)
-                throw new OperationCanceledException();
+            EnsureCurrentBatch(http, batchId);
             if (!reuse) return null;
             if (ReferenceEquals(entry, cache) && Clock.GetElapsedTime(entry.Timestamp) < ResumeLifetime)
                 return remaining;

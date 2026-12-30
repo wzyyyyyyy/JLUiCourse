@@ -54,82 +54,12 @@ public sealed class CourseSelectionEngine
         }
 
         using var run = CancellationTokenSource.CreateLinkedTokenSource(token);
-        var byId = new Dictionary<string, CourseRuntime>(StringComparer.Ordinal);
         var ready = new Queue<CourseRuntime>();
-        var inputs = new CourseRuntime[courses.Count];
-        for (var i = 0; i < courses.Count; i++)
-        {
-            var course = courses[i];
-            if (!byId.TryGetValue(course.CourseId, out var runtime))
-            {
-                runtime = new CourseRuntime(course, progress);
-                byId.Add(course.CourseId, runtime);
-                ready.Enqueue(runtime);
-            }
-
-            inputs[i] = runtime;
-        }
-
-        // Only this dispatcher mutates course state. Each course is either queued,
-        // sending, waiting, or final. Even synchronous retries join the FIFO tail.
+        var inputs = QueueCourses(courses, progress, ready);
         var pending = new List<Task<Completion>>();
-        var sending = 0;
-        var cooldowns = 0;
         try
         {
-            while (ready.Count != 0 || pending.Count != 0)
-            {
-                run.Token.ThrowIfCancellationRequested();
-                // Process replies before refilling slots: in particular a synchronous
-                // 429 must close admission before we start the next course.
-                var completed = pending.FirstOrDefault(task => task.IsCompleted);
-                if (completed is null)
-                {
-                    if (cooldowns == 0 && sending < options.MaxConcurrency && ready.TryDequeue(out var next))
-                    {
-                        next.BeginAttempt();
-                        run.Token.ThrowIfCancellationRequested();
-                        pending.Add(SendAsync(next, transport, run.Token));
-                        sending++;
-                        continue;
-                    }
-
-                    completed = await Task.WhenAny(pending).ConfigureAwait(false);
-                }
-
-                pending.Remove(completed);
-                var completion = await completed.ConfigureAwait(false);
-                var current = completion.Runtime;
-                if (completion.Attempt is not { } attempt)
-                {
-                    if (completion.SharedCooldown)
-                    {
-                        cooldowns--;
-                    }
-
-                    ready.Enqueue(current);
-                    continue;
-                }
-
-                sending--;
-                var classification = classifier.Classify(attempt);
-                if (current.TryFinish(classification, options.UnknownResponseLimit))
-                {
-                    continue;
-                }
-
-                var limited = classification.Decision == CourseSelectionDecision.RateLimited;
-                var wait = current.GetDelay(delay, classification, attempt.Error is not null);
-                if (limited)
-                {
-                    // Each Retry-After starts now, including those from requests already
-                    // in flight. All timers overlap; the last expiry reopens admission.
-                    cooldowns++;
-                }
-
-                pending.Add(WaitAsync(current, wait, limited, run.Token));
-                current.Publish(CourseSelectionState.BackingOff, classification.Reason);
-            }
+            await DispatchAsync(ready, pending, transport, run.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
@@ -161,6 +91,94 @@ public sealed class CourseSelectionEngine
 
         return inputs.Select(runtime => runtime.Final ??
             runtime.Publish(CourseSelectionState.Cancelled, "已停止")).ToArray();
+    }
+
+    private static CourseRuntime[] QueueCourses(IReadOnlyList<Course> courses,
+        Action<CourseSelectionSnapshot> progress, Queue<CourseRuntime> ready)
+    {
+        var byId = new Dictionary<string, CourseRuntime>(StringComparer.Ordinal);
+        var inputs = new CourseRuntime[courses.Count];
+        for (var i = 0; i < courses.Count; i++)
+        {
+            var course = courses[i];
+            if (!byId.TryGetValue(course.CourseId, out var runtime))
+            {
+                runtime = new CourseRuntime(course, progress);
+                byId.Add(course.CourseId, runtime);
+                ready.Enqueue(runtime);
+            }
+
+            inputs[i] = runtime;
+        }
+
+        return inputs;
+    }
+
+    // Only this dispatcher mutates course state. Each course is either queued,
+    // sending, waiting, or final. Even synchronous retries join the FIFO tail.
+    private async Task DispatchAsync(Queue<CourseRuntime> ready, List<Task<Completion>> pending,
+        ICourseSelectionTransport transport, CancellationToken token)
+    {
+        var sending = 0;
+        var cooldowns = 0;
+        while (ready.Count != 0 || pending.Count != 0)
+        {
+            token.ThrowIfCancellationRequested();
+            // Process replies before refilling slots: in particular a synchronous
+            // 429 must close admission before we start the next course.
+            var completed = pending.FirstOrDefault(task => task.IsCompleted);
+            if (completed is null)
+            {
+                if (cooldowns == 0 && sending < options.MaxConcurrency && ready.TryDequeue(out var next))
+                {
+                    next.BeginAttempt();
+                    token.ThrowIfCancellationRequested();
+                    pending.Add(SendAsync(next, transport, token));
+                    sending++;
+                    continue;
+                }
+
+                completed = await Task.WhenAny(pending).ConfigureAwait(false);
+            }
+
+            pending.Remove(completed);
+            var completion = await completed.ConfigureAwait(false);
+            if (completion.Attempt is not { } attempt)
+            {
+                if (completion.SharedCooldown)
+                {
+                    cooldowns--;
+                }
+
+                ready.Enqueue(completion.Runtime);
+                continue;
+            }
+
+            sending--;
+            HandleAttempt(completion.Runtime, attempt, pending, ref cooldowns, token);
+        }
+    }
+
+    private void HandleAttempt(CourseRuntime current, CourseSelectionAttempt attempt,
+        List<Task<Completion>> pending, ref int cooldowns, CancellationToken token)
+    {
+        var classification = classifier.Classify(attempt);
+        if (current.TryFinish(classification, options.UnknownResponseLimit))
+        {
+            return;
+        }
+
+        var limited = classification.Decision == CourseSelectionDecision.RateLimited;
+        var wait = current.GetDelay(delay, classification, attempt.Error is not null);
+        if (limited)
+        {
+            // Each Retry-After starts now, including those from requests already
+            // in flight. All timers overlap; the last expiry reopens admission.
+            cooldowns++;
+        }
+
+        pending.Add(WaitAsync(current, wait, limited, token));
+        current.Publish(CourseSelectionState.BackingOff, classification.Reason);
     }
 
     private static async Task<Completion> SendAsync(
