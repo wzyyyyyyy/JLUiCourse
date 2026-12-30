@@ -1,5 +1,10 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Controls.Primitives;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Styling;
 using Avalonia.Threading;
 using iCourse.Models;
 using iCourse.ViewModels;
@@ -13,8 +18,74 @@ namespace iCourse.Services;
 
 public sealed class DialogService(IServiceProvider services) : IDialogService
 {
+    private Window? scheduleReportWindow;
+
     public Task<bool> ConfirmReuseAsync(IReadOnlyList<Course> courses, TimeSpan age, CancellationToken token) =>
         RunOnUiThreadAsync(() => new ResumeWindow(courses, age).ChooseAsync(GetOwnerOrThrow(), token));
+
+    public Task<SelectionPlan?> EditGroupsAsync(IReadOnlyList<Course> courses, SelectionPlan plan) =>
+        RunOnUiThreadAsync(() => new SelectionGroupsWindow(courses, plan).ShowDialog<SelectionPlan?>(GetOwnerOrThrow()));
+
+    public Task ShowEnrolledAsync(IJLUiCourseApi api) =>
+        RunOnUiThreadAsync(() => new EnrolledWindow(api).ShowDialog(GetOwnerOrThrow()));
+
+    public Task ShowScheduleReportAsync(string title, string report) =>
+        RunOnUiThreadAsync(() =>
+        {
+            scheduleReportWindow?.Close();
+
+            var viewer = new ScrollViewer
+            {
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Content = new SelectableTextBlock
+                {
+                    Text = report,
+                    TextWrapping = TextWrapping.Wrap,
+                    Foreground = Brushes.White
+                }
+            };
+
+            var window = new Window
+            {
+                Title = title,
+                Width = 680,
+                Height = 480,
+                MinWidth = 460,
+                MinHeight = 320,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                Background = Brush.Parse("#20242C"),
+                RequestedThemeVariant = ThemeVariant.Dark
+            };
+
+            var closeButton = new Button
+            {
+                Content = "关闭",
+                HorizontalAlignment = HorizontalAlignment.Right,
+                MinWidth = 88
+            };
+            closeButton.Click += (_, _) => window.Close();
+
+            var root = new Grid
+            {
+                Margin = new Thickness(20),
+                RowDefinitions = new RowDefinitions("*,Auto"),
+                RowSpacing = 12
+            };
+            Grid.SetRow(viewer, 0);
+            Grid.SetRow(closeButton, 1);
+            root.Children.Add(viewer);
+            root.Children.Add(closeButton);
+            window.Content = root;
+
+            window.Closed += (_, _) =>
+            {
+                if (ReferenceEquals(scheduleReportWindow, window)) scheduleReportWindow = null;
+            };
+            scheduleReportWindow = window;
+            window.Show(GetOwnerOrThrow());
+            return Task.CompletedTask;
+        });
 
     public Task ShowMessageAsync(string title, string message)
     {

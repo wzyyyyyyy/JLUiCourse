@@ -3,86 +3,198 @@
         xmlns:views="clr-namespace:iCourse.Views"
         x:Class="iCourse.Views.MainWindow"
         Title="iCourse"
-        Width="980"
-        Height="560"
+        Width="1040"
+        Height="600"
         MinWidth="900"
         MinHeight="480"
         WindowStartupLocation="CenterScreen"
-        Background="#1F1F1F">
+        Background="{DynamicResource AppWindowBackgroundBrush}">
+  <Window.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Default">
+          <SolidColorBrush x:Key="AppWindowBackgroundBrush" Color="#F3F5F8" />
+          <SolidColorBrush x:Key="SurfaceCardBrush" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="SurfaceHeaderBrush" Color="#F7F9FC" />
+          <SolidColorBrush x:Key="SurfaceMetricNeutralBrush" Color="#E9EDF3" />
+          <SolidColorBrush x:Key="SurfaceMetricInfoBrush" Color="#E6F2FC" />
+          <SolidColorBrush x:Key="SurfaceMetricSuccessBrush" Color="#E6F5EC" />
+          <SolidColorBrush x:Key="SurfaceMetricDangerBrush" Color="#FCEAEA" />
+          <SolidColorBrush x:Key="BorderSubtleBrush" Color="#D7DDE6" />
+          <SolidColorBrush x:Key="BorderDividerBrush" Color="#E3E8EF" />
+          <SolidColorBrush x:Key="TextPrimaryBrush" Color="#161B22" />
+          <SolidColorBrush x:Key="TextSecondaryBrush" Color="#4E5969" />
+          <SolidColorBrush x:Key="MetricInfoLabelBrush" Color="#0F5B9E" />
+          <SolidColorBrush x:Key="MetricSuccessLabelBrush" Color="#166B3B" />
+          <SolidColorBrush x:Key="MetricDangerLabelBrush" Color="#B02525" />
+          <SolidColorBrush x:Key="BannerInfoBackgroundBrush" Color="#E8F3FC" />
+          <SolidColorBrush x:Key="BannerInfoBorderBrush" Color="#7AB6E6" />
+          <SolidColorBrush x:Key="BannerInfoForegroundBrush" Color="#0E3B63" />
+          <SolidColorBrush x:Key="BannerWarningBackgroundBrush" Color="#FEF6E2" />
+          <SolidColorBrush x:Key="BannerWarningBorderBrush" Color="#DDB055" />
+          <SolidColorBrush x:Key="BannerWarningForegroundBrush" Color="#5C3D00" />
+          <SolidColorBrush x:Key="BannerErrorBackgroundBrush" Color="#FDECEC" />
+          <SolidColorBrush x:Key="BannerErrorBorderBrush" Color="#E38D8D" />
+          <SolidColorBrush x:Key="BannerErrorForegroundBrush" Color="#7A1C1C" />
+          <SolidColorBrush x:Key="BadgeWaitingBackgroundBrush" Color="#545D6B" />
+          <SolidColorBrush x:Key="BadgeRacingBackgroundBrush" Color="#1565A8" />
+          <SolidColorBrush x:Key="BadgeBackoffBackgroundBrush" Color="#945F00" />
+          <SolidColorBrush x:Key="BadgeSuccessBackgroundBrush" Color="#1E7240" />
+          <SolidColorBrush x:Key="BadgeFailureBackgroundBrush" Color="#A63232" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="AppWindowBackgroundBrush" Color="#1C1F26" />
+          <SolidColorBrush x:Key="SurfaceCardBrush" Color="#242831" />
+          <SolidColorBrush x:Key="SurfaceHeaderBrush" Color="#2B303B" />
+          <SolidColorBrush x:Key="SurfaceMetricNeutralBrush" Color="#2A2F3A" />
+          <SolidColorBrush x:Key="SurfaceMetricInfoBrush" Color="#1C3147" />
+          <SolidColorBrush x:Key="SurfaceMetricSuccessBrush" Color="#1B3629" />
+          <SolidColorBrush x:Key="SurfaceMetricDangerBrush" Color="#3F2327" />
+          <SolidColorBrush x:Key="BorderSubtleBrush" Color="#363C48" />
+          <SolidColorBrush x:Key="BorderDividerBrush" Color="#313744" />
+          <SolidColorBrush x:Key="TextPrimaryBrush" Color="#F3F6FA" />
+          <SolidColorBrush x:Key="TextSecondaryBrush" Color="#AEBAC9" />
+          <SolidColorBrush x:Key="MetricInfoLabelBrush" Color="#7CC0FF" />
+          <SolidColorBrush x:Key="MetricSuccessLabelBrush" Color="#6ED69A" />
+          <SolidColorBrush x:Key="MetricDangerLabelBrush" Color="#FF9696" />
+          <SolidColorBrush x:Key="BannerInfoBackgroundBrush" Color="#17344D" />
+          <SolidColorBrush x:Key="BannerInfoBorderBrush" Color="#3F88C5" />
+          <SolidColorBrush x:Key="BannerInfoForegroundBrush" Color="#EBF5FF" />
+          <SolidColorBrush x:Key="BannerWarningBackgroundBrush" Color="#473513" />
+          <SolidColorBrush x:Key="BannerWarningBorderBrush" Color="#C7963B" />
+          <SolidColorBrush x:Key="BannerWarningForegroundBrush" Color="#FFF2D1" />
+          <SolidColorBrush x:Key="BannerErrorBackgroundBrush" Color="#542528" />
+          <SolidColorBrush x:Key="BannerErrorBorderBrush" Color="#C96868" />
+          <SolidColorBrush x:Key="BannerErrorForegroundBrush" Color="#FFEBEB" />
+          <SolidColorBrush x:Key="BadgeWaitingBackgroundBrush" Color="#525A68" />
+          <SolidColorBrush x:Key="BadgeRacingBackgroundBrush" Color="#1769AA" />
+          <SolidColorBrush x:Key="BadgeBackoffBackgroundBrush" Color="#9A6700" />
+          <SolidColorBrush x:Key="BadgeSuccessBackgroundBrush" Color="#237A45" />
+          <SolidColorBrush x:Key="BadgeFailureBackgroundBrush" Color="#A63636" />
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+    </ResourceDictionary>
+  </Window.Resources>
+
   <Window.Styles>
+    <Style Selector="Border.metric-pill">
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="Padding" Value="8,3" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
     <Style Selector="Border.status-badge">
       <Setter Property="CornerRadius" Value="6" />
-      <Setter Property="Padding" Value="9,4" />
+      <Setter Property="Padding" Value="9,3" />
       <Setter Property="MinWidth" Value="64" />
       <Setter Property="HorizontalAlignment" Value="Left" />
-      <Setter Property="Background" Value="#525967" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="Background" Value="{DynamicResource BadgeWaitingBackgroundBrush}" />
     </Style>
     <Style Selector="Border.status-badge.waiting">
-      <Setter Property="Background" Value="#525967" />
+      <Setter Property="Background" Value="{DynamicResource BadgeWaitingBackgroundBrush}" />
     </Style>
     <Style Selector="Border.status-badge.racing">
-      <Setter Property="Background" Value="#1769AA" />
+      <Setter Property="Background" Value="{DynamicResource BadgeRacingBackgroundBrush}" />
     </Style>
     <Style Selector="Border.status-badge.backoff">
-      <Setter Property="Background" Value="#9A6700" />
+      <Setter Property="Background" Value="{DynamicResource BadgeBackoffBackgroundBrush}" />
     </Style>
     <Style Selector="Border.status-badge.success">
-      <Setter Property="Background" Value="#237A45" />
+      <Setter Property="Background" Value="{DynamicResource BadgeSuccessBackgroundBrush}" />
     </Style>
     <Style Selector="Border.status-badge.failure">
-      <Setter Property="Background" Value="#A13A3A" />
+      <Setter Property="Background" Value="{DynamicResource BadgeFailureBackgroundBrush}" />
     </Style>
     <Style Selector="Border.selection-banner">
       <Setter Property="BorderThickness" Value="1" />
       <Setter Property="CornerRadius" Value="8" />
       <Setter Property="Padding" Value="12,9" />
+      <Setter Property="Background" Value="{DynamicResource BannerInfoBackgroundBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BannerInfoBorderBrush}" />
+    </Style>
+    <Style Selector="Border.selection-banner TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource BannerInfoForegroundBrush}" />
     </Style>
     <Style Selector="Border.selection-banner.info">
-      <Setter Property="Background" Value="#173A54" />
-      <Setter Property="BorderBrush" Value="#4C9ED9" />
+      <Setter Property="Background" Value="{DynamicResource BannerInfoBackgroundBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BannerInfoBorderBrush}" />
+    </Style>
+    <Style Selector="Border.selection-banner.info TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource BannerInfoForegroundBrush}" />
     </Style>
     <Style Selector="Border.selection-banner.warning">
-      <Setter Property="Background" Value="#5A4315" />
-      <Setter Property="BorderBrush" Value="#D6A443" />
+      <Setter Property="Background" Value="{DynamicResource BannerWarningBackgroundBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BannerWarningBorderBrush}" />
+    </Style>
+    <Style Selector="Border.selection-banner.warning TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource BannerWarningForegroundBrush}" />
     </Style>
     <Style Selector="Border.selection-banner.error">
-      <Setter Property="Background" Value="#713939" />
-      <Setter Property="BorderBrush" Value="#E47D7D" />
+      <Setter Property="Background" Value="{DynamicResource BannerErrorBackgroundBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BannerErrorBorderBrush}" />
+    </Style>
+    <Style Selector="Border.selection-banner.error TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource BannerErrorForegroundBrush}" />
+    </Style>
+    <Style Selector="DataGridColumnHeader">
+      <Setter Property="Background" Value="{DynamicResource SurfaceHeaderBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="FontSize" Value="12.5" />
+      <Setter Property="MinHeight" Value="34" />
+    </Style>
+    <Style Selector="DataGridRow">
+      <Setter Property="MinHeight" Value="38" />
     </Style>
   </Window.Styles>
 
-  <Grid ColumnDefinitions="220,*" Margin="18">
+  <Grid ColumnDefinitions="360,*" ColumnSpacing="14" Margin="14">
     <views:LoginControl />
 
     <Grid Grid.Column="1"
-          RowDefinitions="Auto,Auto,*,Auto"
-          Margin="20,0,0,0">
+          RowDefinitions="Auto,Auto,*,Auto">
       <Grid Grid.Row="0"
             ColumnDefinitions="*,Auto,Auto,Auto,Auto"
-            ColumnSpacing="14"
-            Margin="0,0,0,12">
+            ColumnSpacing="6"
+            Margin="0,0,0,10">
         <TextBlock Text="选课状态"
-                   Foreground="#F5F7FA"
-                   FontSize="22"
+                   Foreground="{DynamicResource TextPrimaryBrush}"
+                   FontSize="19"
                    FontWeight="SemiBold"
                    VerticalAlignment="Center" />
 
-        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-          <TextBlock Text="总计" Foreground="#B8C0CC" />
-          <TextBlock Text="{Binding TotalCount}" Foreground="#F5F7FA" FontWeight="SemiBold" />
-        </StackPanel>
-        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-          <TextBlock Text="进行中" Foreground="#79BFFF" />
-          <TextBlock Text="{Binding RunningCount}" Foreground="#F5F7FA" FontWeight="SemiBold" />
-        </StackPanel>
-        <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-          <TextBlock Text="成功" Foreground="#71D39A" />
-          <TextBlock Text="{Binding SucceededCount}" Foreground="#F5F7FA" FontWeight="SemiBold" />
-        </StackPanel>
-        <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-          <TextBlock Text="失败" Foreground="#FF9696" />
-          <TextBlock Text="{Binding FailedCount}" Foreground="#F5F7FA" FontWeight="SemiBold" />
-        </StackPanel>
+        <Border Grid.Column="1"
+                Classes="metric-pill"
+                Background="{DynamicResource SurfaceMetricNeutralBrush}">
+          <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+            <TextBlock Text="总计" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+            <TextBlock Text="{Binding TotalCount}" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" FontWeight="SemiBold" />
+          </StackPanel>
+        </Border>
+        <Border Grid.Column="2"
+                Classes="metric-pill"
+                Background="{DynamicResource SurfaceMetricInfoBrush}">
+          <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+            <TextBlock Text="进行中" FontSize="12" Foreground="{DynamicResource MetricInfoLabelBrush}" />
+            <TextBlock Text="{Binding RunningCount}" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" FontWeight="SemiBold" />
+          </StackPanel>
+        </Border>
+        <Border Grid.Column="3"
+                Classes="metric-pill"
+                Background="{DynamicResource SurfaceMetricSuccessBrush}">
+          <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+            <TextBlock Text="成功" FontSize="12" Foreground="{DynamicResource MetricSuccessLabelBrush}" />
+            <TextBlock Text="{Binding SucceededCount}" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" FontWeight="SemiBold" />
+          </StackPanel>
+        </Border>
+        <Border Grid.Column="4"
+                Classes="metric-pill"
+                Background="{DynamicResource SurfaceMetricDangerBrush}">
+          <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+            <TextBlock Text="失败" FontSize="12" Foreground="{DynamicResource MetricDangerLabelBrush}" />
+            <TextBlock Text="{Binding FailedCount}" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" FontWeight="SemiBold" />
+          </StackPanel>
+        </Border>
       </Grid>
 
       <Border Grid.Row="1"
@@ -92,77 +204,92 @@
               Classes.error="{Binding IsBannerError}"
               IsVisible="{Binding IsBannerVisible}"
               Margin="0,0,0,12">
-        <TextBlock Text="{Binding BannerText}"
-                   Foreground="#FFF4F4"
-                   FontWeight="SemiBold"
-                   TextWrapping="Wrap" />
+        <ScrollViewer MaxHeight="92"
+                      VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled">
+          <TextBlock Text="{Binding BannerText}"
+                     FontSize="13"
+                     FontWeight="SemiBold"
+                     TextWrapping="Wrap" />
+        </ScrollViewer>
       </Border>
 
-      <DataGrid Grid.Row="2"
-                ItemsSource="{Binding CourseStatuses}"
-                AutoGenerateColumns="False"
-                IsReadOnly="True"
-                CanUserResizeColumns="True"
-                CanUserReorderColumns="False"
-                CanUserSortColumns="False"
-                GridLinesVisibility="Horizontal"
-                BorderBrush="#454A53"
-                BorderThickness="1"
-                Background="#282B30"
-                RowBackground="#282B30"
-                HorizontalGridLinesBrush="#454A53">
-        <DataGrid.Columns>
-          <DataGridTemplateColumn Header="课程" Width="2*">
-            <DataGridTemplateColumn.CellTemplate>
-              <DataTemplate>
-                <TextBlock Text="{Binding CourseName}"
-                           TextWrapping="Wrap"
-                           MaxLines="2"
-                           ToolTip.Tip="{Binding CourseName}"
-                           VerticalAlignment="Center" />
-              </DataTemplate>
-            </DataGridTemplateColumn.CellTemplate>
-          </DataGridTemplateColumn>
-          <DataGridTemplateColumn Header="状态" Width="96">
-            <DataGridTemplateColumn.CellTemplate>
-              <DataTemplate>
-                <Border Classes="status-badge"
-                        Classes.waiting="{Binding IsWaiting}"
-                        Classes.racing="{Binding IsRacing}"
-                        Classes.backoff="{Binding IsBackingOff}"
-                        Classes.success="{Binding IsSucceeded}"
-                        Classes.failure="{Binding IsFailed}">
-                  <TextBlock Text="{Binding StateText}"
-                             Foreground="#FFFFFF"
-                             FontWeight="SemiBold"
-                             HorizontalAlignment="Center" />
-                </Border>
-              </DataTemplate>
-            </DataGridTemplateColumn.CellTemplate>
-          </DataGridTemplateColumn>
-          <DataGridTextColumn Header="尝试次数"
-                              Binding="{Binding AttemptCount}"
-                              Width="76" />
-          <DataGridTextColumn Header="耗时"
-                              Binding="{Binding ElapsedText}"
-                              Width="76" />
-          <DataGridTemplateColumn Header="最新结果" Width="3*">
-            <DataGridTemplateColumn.CellTemplate>
-              <DataTemplate>
-                <TextBlock Text="{Binding LatestResult}"
-                           TextWrapping="Wrap"
-                           MaxLines="2"
-                           ToolTip.Tip="{Binding LatestResult}"
-                           VerticalAlignment="Center" />
-              </DataTemplate>
-            </DataGridTemplateColumn.CellTemplate>
-          </DataGridTemplateColumn>
-        </DataGrid.Columns>
-      </DataGrid>
+      <Border Grid.Row="2"
+              Background="{DynamicResource SurfaceCardBrush}"
+              BorderBrush="{DynamicResource BorderSubtleBrush}"
+              BorderThickness="1"
+              CornerRadius="8"
+              ClipToBounds="True">
+        <DataGrid ItemsSource="{Binding CourseStatuses}"
+                  AutoGenerateColumns="False"
+                  IsReadOnly="True"
+                  CanUserResizeColumns="True"
+                  CanUserReorderColumns="False"
+                  CanUserSortColumns="False"
+                  GridLinesVisibility="Horizontal"
+                  BorderThickness="0"
+                  Background="{DynamicResource SurfaceCardBrush}"
+                  RowBackground="{DynamicResource SurfaceCardBrush}"
+                  Foreground="{DynamicResource TextPrimaryBrush}"
+                  HorizontalGridLinesBrush="{DynamicResource BorderDividerBrush}">
+          <DataGrid.Columns>
+            <DataGridTemplateColumn Header="课程" Width="2*">
+              <DataGridTemplateColumn.CellTemplate>
+                <DataTemplate>
+                  <TextBlock Text="{Binding CourseName}"
+                             Margin="10,6"
+                             TextWrapping="Wrap"
+                             MaxLines="2"
+                             ToolTip.Tip="{Binding CourseName}"
+                             VerticalAlignment="Center" />
+                </DataTemplate>
+              </DataGridTemplateColumn.CellTemplate>
+            </DataGridTemplateColumn>
+            <DataGridTemplateColumn Header="状态" Width="96">
+              <DataGridTemplateColumn.CellTemplate>
+                <DataTemplate>
+                  <Border Classes="status-badge"
+                          Classes.waiting="{Binding IsWaiting}"
+                          Classes.racing="{Binding IsRacing}"
+                          Classes.backoff="{Binding IsBackingOff}"
+                          Classes.success="{Binding IsSucceeded}"
+                          Classes.failure="{Binding IsFailed}"
+                          Margin="8,4">
+                    <TextBlock Text="{Binding StateText}"
+                               Foreground="#FFFFFF"
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               HorizontalAlignment="Center" />
+                  </Border>
+                </DataTemplate>
+              </DataGridTemplateColumn.CellTemplate>
+            </DataGridTemplateColumn>
+            <DataGridTextColumn Header="尝试次数"
+                                Binding="{Binding AttemptCount}"
+                                Width="76" />
+            <DataGridTextColumn Header="耗时"
+                                Binding="{Binding ElapsedText}"
+                                Width="76" />
+            <DataGridTemplateColumn Header="最新结果" Width="3*">
+              <DataGridTemplateColumn.CellTemplate>
+                <DataTemplate>
+                  <TextBlock Text="{Binding LatestResult}"
+                             Margin="10,6"
+                             TextWrapping="Wrap"
+                             MaxLines="2"
+                             ToolTip.Tip="{Binding LatestResult}"
+                             VerticalAlignment="Center" />
+                </DataTemplate>
+              </DataGridTemplateColumn.CellTemplate>
+            </DataGridTemplateColumn>
+          </DataGrid.Columns>
+        </DataGrid>
+      </Border>
 
       <ProgressBar Grid.Row="3"
-                   Margin="0,12,0,0"
-                   Height="5"
+                   Margin="0,10,0,0"
+                   Height="6"
+                   CornerRadius="3"
                    IsVisible="{Binding IsProgressVisible}"
                    Minimum="0"
                    Maximum="100"

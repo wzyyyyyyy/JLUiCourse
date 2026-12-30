@@ -1,0 +1,46 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="iCourse.Views.SelectionGroupsWindow" Title="选课组（实验）"
+        Width="880" Height="600" MinWidth="680" MinHeight="500"
+        WindowStartupLocation="CenterOwner" Background="#20242C" RequestedThemeVariant="Dark">
+  <Grid Margin="20" RowDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto" RowSpacing="10">
+    <CheckBox x:Name="EnablePlan" Content="启用选课组 · 未分组照常独立选" FontSize="17" FontWeight="Bold" />
+    <StackPanel Grid.Row="1" Spacing="6">
+      <TextBlock x:Name="RiskNotice" Text="风险：严格优先级可能错过备选，略微增加组内一门都选不上的风险。" TextWrapping="Wrap" Foreground="#F4CC91" />
+      <TextBlock Text="组间并行，组内满员换下一门，全部满员后从头轮换；未分组收藏照常独立选，单班优先仅用于未分组。目标门数仅限本次，重新开始前请先核对官网已选结果。关闭分组后按全部收藏选课。" TextWrapping="Wrap" />
+    </StackPanel>
+    <Grid Grid.Row="2" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
+      <TextBlock Text="当前组" VerticalAlignment="Center" />
+      <ComboBox Grid.Column="1" x:Name="GroupPicker" HorizontalAlignment="Stretch" AutomationProperties.Name="当前组" />
+      <Button Grid.Column="2" x:Name="AddGroup" Content="新增组" />
+      <Button Grid.Column="3" x:Name="RemoveGroup" Content="移除当前组" />
+    </Grid>
+    <Grid Grid.Row="3" x:Name="GroupFields" ColumnDefinitions="Auto,*,Auto,80" ColumnSpacing="10">
+      <TextBlock Text="组名称" VerticalAlignment="Center" />
+      <TextBox Grid.Column="1" x:Name="GroupTitle" AutomationProperties.Name="组名称" />
+      <TextBlock Grid.Column="2" Text="目标门数" VerticalAlignment="Center" />
+      <TextBox Grid.Column="3" x:Name="TargetCount" AutomationProperties.Name="目标门数" />
+    </Grid>
+    <Grid Grid.Row="4" ColumnDefinitions="*,*" ColumnSpacing="16">
+      <Grid RowDefinitions="Auto,*,Auto" RowSpacing="8">
+        <TextBlock x:Name="AvailableHeader" FontWeight="Bold" />
+        <ListBox Grid.Row="1" x:Name="AvailableList" AutomationProperties.Name="未分组收藏" ScrollViewer.HorizontalScrollBarVisibility="Auto" />
+        <Button Grid.Row="2" x:Name="AddCourse" Content="加入当前组 →" HorizontalAlignment="Right" />
+      </Grid>
+      <Grid Grid.Column="1" RowDefinitions="Auto,*,Auto" RowSpacing="8">
+        <TextBlock Text="组内志愿 · 最上方优先" FontWeight="Bold" />
+        <ListBox Grid.Row="1" x:Name="MemberList" AutomationProperties.Name="组内志愿顺序" ScrollViewer.HorizontalScrollBarVisibility="Auto" />
+        <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="8">
+          <Button x:Name="MoveUp" Content="上移" />
+          <Button x:Name="MoveDown" Content="下移" />
+          <Button x:Name="RemoveCourse" Content="移出组（不退课）" />
+        </StackPanel>
+      </Grid>
+    </Grid>
+    <TextBlock Grid.Row="5" x:Name="ValidationMessage" Foreground="#F4CC91" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+    <StackPanel Grid.Row="6" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10">
+      <Button x:Name="CancelPlan" Content="取消" IsCancel="True" />
+      <Button x:Name="SavePlan" Content="保存方案" Classes="accent" />
+    </StackPanel>
+  </Grid>
+</Window>

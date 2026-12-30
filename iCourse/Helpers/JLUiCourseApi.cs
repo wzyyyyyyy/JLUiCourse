@@ -6,6 +6,7 @@ using Newtonsoft.Json.Linq;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
@@ -14,13 +15,14 @@ using System.Threading.Tasks;
 
 namespace iCourse.Helpers;
 
-public class JLUiCourseApi(
+public partial class JLUiCourseApi(
     Logger logger,
     UserCredentials credentials,
     IDialogService dialogs,
     IAppLifetime lifetime,
     CourseSelectionEngine selectionEngine,
-    IMessenger messenger) : IJLUiCourseApi
+    IMessenger messenger,
+    IAppPaths? paths = null) : IJLUiCourseApi
 {
     private Http client = null!;
     private string username = string.Empty;
@@ -44,11 +46,83 @@ public class JLUiCourseApi(
     private long? stoppedAt;
     private readonly HashSet<string> succeeded = new(StringComparer.Ordinal);
     private CachedFavorites? cache;
+    private readonly IAppPaths? appPaths = paths;
+    private readonly object groupsGate = new();
+    private SelectionGroupStore? groupStore;
+    private readonly Dictionary<string, HashSet<string>> sessionGroupSucceeded = new(StringComparer.Ordinal);
     private static readonly TimeSpan CacheLifetime = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan ResumeLifetime = TimeSpan.FromMinutes(15);
     internal TimeProvider Clock { get; init; } = TimeProvider.System;
 
     public string PriorityCourseId { get; set; } = string.Empty;
+
+    public bool GroupsEnabled
+    {
+        get
+        {
+            if (!TryGetGroupScope(out var scope))
+            {
+                return false;
+            }
+
+            var loaded = GetGroupStore().Load(scope.Account, scope.BatchId);
+            // Treat corrupt files as enabled so callers never fall back to selecting all favorites.
+            return loaded.Status == SelectionPlanStatus.Corrupt ||
+                   (loaded.Status == SelectionPlanStatus.Valid && loaded.Plan.Enabled);
+        }
+    }
+
+    public async Task<(IReadOnlyList<Course> Courses, SelectionPlan Plan)> GetGroupsAsync()
+    {
+        RequireConfirmedBatch();
+        if (!TryGetGroupScope(out var scope))
+        {
+            throw new InvalidOperationException("请先登录并确认选课批次");
+        }
+
+        var loaded = GetGroupStore().Load(scope.Account, scope.BatchId);
+        if (loaded.Status == SelectionPlanStatus.Corrupt)
+        {
+            throw new InvalidDataException(loaded.Error ?? "分组配置已损坏或无法读取");
+        }
+
+        var activeClient = client;
+        Favorites favorites;
+        try
+        {
+            favorites = await ReadAndCacheAsync(activeClient, scope.BatchId, CancellationToken.None);
+        }
+        catch (SessionExpiredException)
+        {
+            ExpireSession();
+            throw new InvalidOperationException("登录已失效，请重新登录");
+        }
+        catch (FavoriteCoursesException error)
+        {
+            throw new InvalidOperationException($"读取收藏失败：{error.Message}");
+        }
+
+        return (favorites.Courses, loaded.Plan);
+    }
+
+    public void SaveGroups(SelectionPlan plan)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        RequireConfirmedBatch();
+        if (!TryGetGroupScope(out var scope))
+        {
+            throw new InvalidOperationException("请先登录并确认选课批次");
+        }
+
+        try
+        {
+            GetGroupStore().SavePlan(scope.Account, scope.BatchId, plan);
+        }
+        catch (SelectionGroupException error)
+        {
+            throw new InvalidDataException(error.Message, error);
+        }
+    }
 
     public bool UseFavoriteCache
     {
@@ -269,22 +343,94 @@ public class JLUiCourseApi(
                 messenger.Send(new SystemBannerMessage("请先确认选课批次", SystemBannerSeverity.Warning));
                 return;
             }
+            var hasGroupScope = TryGetGroupScope(batchId, out var groupScope);
+            var preflightGroupState = hasGroupScope
+                ? GetGroupStore().Load(groupScope.Account, groupScope.BatchId)
+                : null;
+            if (preflightGroupState?.Status == SelectionPlanStatus.Corrupt)
+            {
+                throw new SelectionGroupException(
+                    preflightGroupState.Error ?? "分组配置已损坏，已阻止选课");
+            }
             var cached = await TryReuseFavoritesAsync(activeClient, batchId, runToken);
             cacheHit = cached is not null;
             runToken.ThrowIfCancellationRequested();
             var favorites = cached ?? await ReadAndCacheAsync(activeClient, batchId, runToken);
             runToken.ThrowIfCancellationRequested();
             var generation = BeginSelectionCacheRun(activeClient, batchId);
-            var courses = PrepareSelectionCourses(favorites);
-            if (courses.Count == 0) return;
+            var groupState = hasGroupScope
+                ? GetGroupStore().Load(groupScope.Account, groupScope.BatchId)
+                : null;
+            if (groupState?.Status == SelectionPlanStatus.Corrupt)
+            {
+                throw new SelectionGroupException(
+                    groupState.Error ?? "分组配置已损坏，已阻止选课");
+            }
 
-            transport = new TimedTransport(activeClient, batchId, elapsed, ExpireSession);
-            var results = await selectionEngine.RunAsync(
-                courses,
-                transport,
-                snapshot => messenger.Send(
-                    new CourseSelectionStatusChangedMessage(snapshot)),
-                runToken);
+            IReadOnlyList<CourseSelectionSnapshot> results;
+            if (hasGroupScope && groupState is { Status: SelectionPlanStatus.Valid } validState && validState.Plan.Enabled)
+            {
+                var schedule = PrepareGroupedSelectionCourses(validState, groupScope, favorites);
+                if (schedule is null) return;
+
+                transport = new TimedTransport(activeClient, batchId, elapsed, ExpireSession);
+                IReadOnlyList<SelectionGroup>? engineGroups = schedule.EffectiveGroups.Count > 0
+                    ? schedule.EffectiveGroups
+                    : null;
+                results = await selectionEngine.RunAsync(
+                    schedule.Courses,
+                    transport,
+                    snapshot =>
+                    {
+                        if (snapshot.State == CourseSelectionState.Succeeded)
+                        {
+                            RecordGroupSuccess(groupScope, snapshot.CourseId);
+                        }
+                        messenger.Send(new CourseSelectionStatusChangedMessage(snapshot));
+                    },
+                    runToken,
+                    engineGroups);
+
+                foreach (var result in results)
+                {
+                    if (result.State == CourseSelectionState.Succeeded)
+                    {
+                        RecordGroupSuccess(groupScope, result.CourseId);
+                    }
+                }
+            }
+            else
+            {
+                var courses = PrepareSelectionCourses(favorites);
+                if (courses.Count == 0) return;
+
+                var recordSuccess = hasGroupScope && groupState is { Status: SelectionPlanStatus.Valid };
+                transport = new TimedTransport(activeClient, batchId, elapsed, ExpireSession);
+                results = await selectionEngine.RunAsync(
+                    courses,
+                    transport,
+                    snapshot =>
+                    {
+                        if (recordSuccess && snapshot.State == CourseSelectionState.Succeeded)
+                        {
+                            RecordGroupSuccess(groupScope, snapshot.CourseId);
+                        }
+                        messenger.Send(
+                            new CourseSelectionStatusChangedMessage(snapshot));
+                    },
+                    runToken);
+
+                if (recordSuccess)
+                {
+                    foreach (var result in results)
+                    {
+                        if (result.State == CourseSelectionState.Succeeded)
+                        {
+                            RecordGroupSuccess(groupScope, result.CourseId);
+                        }
+                    }
+                }
+            }
 
             wasCancelled = runToken.IsCancellationRequested;
             UpdateSelectionCache(generation, results, wasCancelled);
@@ -304,6 +450,13 @@ public class JLUiCourseApi(
             logger.WriteLine("读取收藏失败");
             messenger.Send(new SystemBannerMessage(
                 $"读取收藏失败：{exception.Message}",
+                SystemBannerSeverity.Error));
+        }
+        catch (SelectionGroupException exception)
+        {
+            logger.WriteLine($"分组选课校验失败：{exception.Message}");
+            messenger.Send(new SystemBannerMessage(
+                $"分组选课已阻止：{exception.Message}",
                 SystemBannerSeverity.Error));
         }
         catch (Exception exception)
@@ -342,6 +495,141 @@ public class JLUiCourseApi(
             stoppedAt = null;
             return cacheGeneration;
         }
+    }
+
+    private readonly record struct GroupScope(string Account, string BatchId);
+
+    private bool TryGetGroupScope(out GroupScope scope) =>
+        TryGetGroupScope(batch?.batchId, out scope);
+
+    private bool TryGetGroupScope(string? batchId, out GroupScope scope)
+    {
+        var account = username?.Trim() ?? string.Empty;
+        var normalizedBatch = batchId?.Trim() ?? string.Empty;
+        if (sessionExpired || account.Length == 0 || normalizedBatch.Length == 0)
+        {
+            scope = default;
+            return false;
+        }
+
+        scope = new GroupScope(account, normalizedBatch);
+        return true;
+    }
+
+    private SelectionGroupStore GetGroupStore()
+    {
+        lock (groupsGate)
+        {
+            return groupStore ??= new SelectionGroupStore((appPaths ?? new AppPaths()).DataDirectory);
+        }
+    }
+
+    private HashSet<string> GetCombinedSucceededCourseIds(
+        GroupScope scope,
+        IReadOnlySet<string> persisted)
+    {
+        var combined = new HashSet<string>(persisted, StringComparer.Ordinal);
+        var key = SelectionGroupStore.ComputeScopeKey(scope.Account, scope.BatchId);
+        lock (groupsGate)
+        {
+            if (sessionGroupSucceeded.TryGetValue(key, out var sessionSet))
+            {
+                combined.UnionWith(sessionSet);
+            }
+        }
+        return combined;
+    }
+
+    private void RecordGroupSuccess(GroupScope scope, string courseId)
+    {
+        if (string.IsNullOrWhiteSpace(courseId)) return;
+        var id = courseId.Trim();
+        var key = SelectionGroupStore.ComputeScopeKey(scope.Account, scope.BatchId);
+        lock (groupsGate)
+        {
+            if (!sessionGroupSucceeded.TryGetValue(key, out var set))
+            {
+                set = new HashSet<string>(StringComparer.Ordinal);
+                sessionGroupSucceeded[key] = set;
+            }
+            set.Add(id);
+        }
+
+        try
+        {
+            GetGroupStore().RecordSucceeded(scope.Account, scope.BatchId, id);
+        }
+        catch (Exception error)
+        {
+            logger.WriteLine($"保存分组已选记录失败：{error.GetType().Name}");
+        }
+    }
+
+    private void ForgetGroupSuccess(string courseId)
+    {
+        if (string.IsNullOrWhiteSpace(courseId)) return;
+        var id = courseId.Trim();
+        lock (cacheGate)
+        {
+            succeeded.Remove(id);
+        }
+
+        if (!TryGetGroupScope(out var scope)) return;
+        var key = SelectionGroupStore.ComputeScopeKey(scope.Account, scope.BatchId);
+        lock (groupsGate)
+        {
+            if (sessionGroupSucceeded.TryGetValue(key, out var set))
+            {
+                set.Remove(id);
+            }
+        }
+
+        try
+        {
+            GetGroupStore().ForgetSucceeded(scope.Account, scope.BatchId, id);
+        }
+        catch (Exception error)
+        {
+            logger.WriteLine($"更新分组已选记录失败：{error.GetType().Name}");
+        }
+    }
+
+    private SelectionGroupSchedule? PrepareGroupedSelectionCourses(
+        SelectionGroupLoadResult groupState,
+        GroupScope scope,
+        Favorites favorites)
+    {
+        var combinedSucceeded = GetCombinedSucceededCourseIds(scope, groupState.SucceededCourseIds);
+        var schedule = SelectionGroupStore.ResolveSchedule(
+            groupState.Plan,
+            favorites.Courses,
+            combinedSucceeded,
+            PriorityCourseId);
+
+        if (schedule.Courses.Count == 0)
+        {
+            messenger.Send(new CourseSelectionRunStartedMessage([]));
+            messenger.Send(new SystemBannerMessage(
+                "所有分组已达到目标门数，无需继续选课",
+                SystemBannerSeverity.Info));
+            return null;
+        }
+
+        messenger.Send(new CourseSelectionRunStartedMessage(
+            schedule.Courses.Select(CourseSelectionSnapshot.Waiting).ToList()));
+        if (favorites.Invalid > 0 || favorites.Duplicates > 0)
+        {
+            messenger.Send(new SystemBannerMessage(
+                $"已跳过无效收藏 {favorites.Invalid} 条、重复收藏 {favorites.Duplicates} 条，提交 {schedule.Courses.Count} 条候选课程（未分组 {schedule.UngroupedCount} 条）",
+                SystemBannerSeverity.Warning));
+        }
+        else if (schedule.EffectiveGroups.Count == 0 && schedule.UngroupedCount > 0)
+        {
+            messenger.Send(new SystemBannerMessage(
+                $"所有分组已达到目标门数，继续独立提交未分组收藏 {schedule.UngroupedCount} 条",
+                SystemBannerSeverity.Info));
+        }
+        return schedule;
     }
 
     private List<Course> PrepareSelectionCourses(Favorites favorites)

@@ -1,65 +1,381 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="iCourse.Views.LoginControl">
-  <Grid RowDefinitions="*,Auto" Margin="8,0">
-    <ScrollViewer VerticalScrollBarVisibility="Auto">
-      <StackPanel Spacing="6" Margin="0,0,16,8">
-        <TextBlock Text="账号:" Foreground="White" FontSize="14" />
-        <TextBox Text="{Binding Username, Mode=TwoWay}" />
+  <UserControl.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Default">
+          <SolidColorBrush x:Key="SidebarSurfaceBrush" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="SidebarBorderBrush" Color="#D7DDE6" />
+          <SolidColorBrush x:Key="SidebarSubtleSurfaceBrush" Color="#F5F7FA" />
+          <SolidColorBrush x:Key="SidebarDividerBrush" Color="#E3E8EF" />
+          <SolidColorBrush x:Key="SidebarTextPrimaryBrush" Color="#161B22" />
+          <SolidColorBrush x:Key="SidebarTextSecondaryBrush" Color="#4E5969" />
+          <SolidColorBrush x:Key="SidebarTextMutedBrush" Color="#5E6A7A" />
+          <SolidColorBrush x:Key="SidebarTextWarningBrush" Color="#8A5300" />
+          <SolidColorBrush x:Key="SecondaryActionBackgroundBrush" Color="#F2F4F8" />
+          <SolidColorBrush x:Key="SecondaryActionBackgroundPointerOverBrush" Color="#E6EBF2" />
+          <SolidColorBrush x:Key="SecondaryActionBackgroundPressedBrush" Color="#DAE1EB" />
+          <SolidColorBrush x:Key="SecondaryActionBorderBrush" Color="#D2D9E3" />
+          <SolidColorBrush x:Key="SecondaryActionForegroundBrush" Color="#1D2430" />
+          <SolidColorBrush x:Key="StopButtonBackgroundBrush" Color="#B83232" />
+          <SolidColorBrush x:Key="StopButtonBackgroundPointerOverBrush" Color="#A02828" />
+          <SolidColorBrush x:Key="StopButtonBackgroundPressedBrush" Color="#8A2020" />
+          <SolidColorBrush x:Key="DangerOutlineBackgroundBrush" Color="#0FC42B1C" />
+          <SolidColorBrush x:Key="DangerOutlineBackgroundPointerOverBrush" Color="#1EC42B1C" />
+          <SolidColorBrush x:Key="DangerOutlineBackgroundPressedBrush" Color="#2EC42B1C" />
+          <SolidColorBrush x:Key="DangerOutlineBorderBrush" Color="#66C42B1C" />
+          <SolidColorBrush x:Key="DangerOutlineBorderPointerOverBrush" Color="#99C42B1C" />
+          <SolidColorBrush x:Key="DangerOutlineForegroundBrush" Color="#A61E1E" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="SidebarSurfaceBrush" Color="#242831" />
+          <SolidColorBrush x:Key="SidebarBorderBrush" Color="#363C48" />
+          <SolidColorBrush x:Key="SidebarSubtleSurfaceBrush" Color="#2B303B" />
+          <SolidColorBrush x:Key="SidebarDividerBrush" Color="#353B48" />
+          <SolidColorBrush x:Key="SidebarTextPrimaryBrush" Color="#F3F6FA" />
+          <SolidColorBrush x:Key="SidebarTextSecondaryBrush" Color="#B4BFCE" />
+          <SolidColorBrush x:Key="SidebarTextMutedBrush" Color="#99A5B5" />
+          <SolidColorBrush x:Key="SidebarTextWarningBrush" Color="#F4C97A" />
+          <SolidColorBrush x:Key="SecondaryActionBackgroundBrush" Color="#2E3440" />
+          <SolidColorBrush x:Key="SecondaryActionBackgroundPointerOverBrush" Color="#383F4E" />
+          <SolidColorBrush x:Key="SecondaryActionBackgroundPressedBrush" Color="#272C37" />
+          <SolidColorBrush x:Key="SecondaryActionBorderBrush" Color="#424A59" />
+          <SolidColorBrush x:Key="SecondaryActionForegroundBrush" Color="#ECEFF4" />
+          <SolidColorBrush x:Key="StopButtonBackgroundBrush" Color="#B33939" />
+          <SolidColorBrush x:Key="StopButtonBackgroundPointerOverBrush" Color="#C74444" />
+          <SolidColorBrush x:Key="StopButtonBackgroundPressedBrush" Color="#962D2D" />
+          <SolidColorBrush x:Key="DangerOutlineBackgroundBrush" Color="#1AF05252" />
+          <SolidColorBrush x:Key="DangerOutlineBackgroundPointerOverBrush" Color="#30F05252" />
+          <SolidColorBrush x:Key="DangerOutlineBackgroundPressedBrush" Color="#45F05252" />
+          <SolidColorBrush x:Key="DangerOutlineBorderBrush" Color="#66E06C6C" />
+          <SolidColorBrush x:Key="DangerOutlineBorderPointerOverBrush" Color="#99F07C7C" />
+          <SolidColorBrush x:Key="DangerOutlineForegroundBrush" Color="#F7A1A1" />
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+    </ResourceDictionary>
+  </UserControl.Resources>
 
-        <TextBlock Text="密码:" Foreground="White" FontSize="14" />
-        <TextBox Text="{Binding Password, Mode=TwoWay}" PasswordChar="*" />
+  <UserControl.Styles>
+    <Style Selector="TextBlock.field-label">
+      <Setter Property="Foreground" Value="{DynamicResource SidebarTextPrimaryBrush}" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="FontWeight" Value="Medium" />
+    </Style>
+    <Style Selector="TextBlock.field-hint">
+      <Setter Property="Foreground" Value="{DynamicResource SidebarTextMutedBrush}" />
+      <Setter Property="FontSize" Value="11" />
+    </Style>
+    <Style Selector="TextBox.compact-input">
+      <Setter Property="MinHeight" Value="30" />
+      <Setter Property="Height" Value="30" />
+      <Setter Property="Padding" Value="8,4" />
+      <Setter Property="FontSize" Value="12.5" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="CheckBox.compact-check">
+      <Setter Property="MinHeight" Value="26" />
+      <Setter Property="Padding" Value="6,0,0,0" />
+      <Setter Property="FontSize" Value="12.5" />
+    </Style>
+    <Style Selector="Border.section-divider">
+      <Setter Property="Height" Value="1" />
+      <Setter Property="Background" Value="{DynamicResource SidebarDividerBrush}" />
+      <Setter Property="Margin" Value="0,1" />
+    </Style>
+    <Style Selector="Button.primary-action">
+      <Setter Property="Height" Value="34" />
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="FontSize" Value="13.5" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="Button.stop-action">
+      <Setter Property="Height" Value="34" />
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="FontSize" Value="13.5" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Background" Value="{DynamicResource StopButtonBackgroundBrush}" />
+      <Setter Property="Foreground" Value="#FFFFFF" />
+      <Setter Property="BorderThickness" Value="0" />
+    </Style>
+    <Style Selector="Button.stop-action:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource StopButtonBackgroundPointerOverBrush}" />
+      <Setter Property="Foreground" Value="#FFFFFF" />
+    </Style>
+    <Style Selector="Button.stop-action:pressed /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource StopButtonBackgroundPressedBrush}" />
+      <Setter Property="Foreground" Value="#FFFFFF" />
+    </Style>
+    <Style Selector="Button.compact-action">
+      <Setter Property="Height" Value="30" />
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="Padding" Value="6,0" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="FontSize" Value="12.5" />
+      <Setter Property="Background" Value="{DynamicResource SecondaryActionBackgroundBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource SecondaryActionBorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="Foreground" Value="{DynamicResource SecondaryActionForegroundBrush}" />
+    </Style>
+    <Style Selector="Button.compact-action:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource SecondaryActionBackgroundPointerOverBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource SecondaryActionBorderBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource SecondaryActionForegroundBrush}" />
+    </Style>
+    <Style Selector="Button.compact-action:pressed /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource SecondaryActionBackgroundPressedBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource SecondaryActionBorderBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource SecondaryActionForegroundBrush}" />
+    </Style>
+    <Style Selector="Button.compact-action:disabled /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource SecondaryActionBackgroundBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource SecondaryActionBorderBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource SecondaryActionForegroundBrush}" />
+      <Setter Property="Opacity" Value="0.48" />
+    </Style>
+    <Style Selector="Button.danger-outline">
+      <Setter Property="Height" Value="30" />
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="Padding" Value="8,0" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="FontSize" Value="12.5" />
+      <Setter Property="Background" Value="{DynamicResource DangerOutlineBackgroundBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource DangerOutlineBorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="Foreground" Value="{DynamicResource DangerOutlineForegroundBrush}" />
+    </Style>
+    <Style Selector="Button.danger-outline:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource DangerOutlineBackgroundPointerOverBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource DangerOutlineBorderPointerOverBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource DangerOutlineForegroundBrush}" />
+    </Style>
+    <Style Selector="Button.danger-outline:pressed /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource DangerOutlineBackgroundPressedBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource DangerOutlineBorderPointerOverBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource DangerOutlineForegroundBrush}" />
+    </Style>
+    <Style Selector="Button.danger-outline:disabled /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource DangerOutlineBackgroundBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource DangerOutlineBorderBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource DangerOutlineForegroundBrush}" />
+      <Setter Property="Opacity" Value="0.48" />
+    </Style>
+  </UserControl.Styles>
 
-        <CheckBox Content="自动选择批次"
-                  IsEnabled="{Binding !IsSelectionRunning}"
-                  Foreground="White"
-                  IsChecked="{Binding AutoSelectBatch, Mode=TwoWay}" />
-        <Button Content="切换批次" Height="32"
-                IsVisible="{Binding IsBatchPickerVisible}"
-                Command="{Binding SwitchBatchCommand}" />
-        <CheckBox Content="自动登录"
-                  IsEnabled="{Binding SupportsAutoLogin}"
-                  ToolTip.Tip="仅 Windows 支持加密保存密码并自动登录。"
-                  Foreground="White"
-                  IsChecked="{Binding AutoLogin, Mode=TwoWay}" />
-        <CheckBox Content="捡漏模式"
-                  Foreground="White"
-                  IsChecked="{Binding IsScavengeMode, Mode=TwoWay}"
-                  ToolTip.Tip="课容量已满时不再放弃，持续等待他人退课，并把重试间隔放宽到 200-500 毫秒。适合退补选期间长时间挂机。" />
+  <Border Background="{DynamicResource SidebarSurfaceBrush}"
+          BorderBrush="{DynamicResource SidebarBorderBrush}"
+          BorderThickness="1"
+          CornerRadius="10"
+          Padding="12,10">
+    <Grid RowDefinitions="*,Auto">
+      <ScrollViewer VerticalScrollBarVisibility="Auto"
+                    HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Spacing="7" Margin="0,0,0,2">
+          <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+            <StackPanel Grid.Column="0" Spacing="3">
+              <TextBlock Text="账号:" Classes="field-label" />
+              <TextBox Classes="compact-input"
+                       Text="{Binding Username, Mode=TwoWay}" />
+            </StackPanel>
 
-        <StackPanel Spacing="6" IsEnabled="{Binding !IsSelectionRunning}">
-          <TextBlock Text="定时启动（北京时间）" Foreground="White" />
-          <TextBlock Text="yyyy-MM-dd HH:mm:ss" Foreground="#B8C0CC" FontSize="13" />
-          <TextBox Text="{Binding ScheduledStartText, Mode=TwoWay}" />
-          <TextBlock Text="留空立即启动" Foreground="#B8C0CC" FontSize="13" />
-          <TextBlock Text="优先教学班 ID（可选）" Foreground="White" Margin="0,4,0,0" />
-          <TextBox Text="{Binding PriorityCourseId, Mode=TwoWay}" />
-          <CheckBox IsChecked="{Binding UseFavoriteCache, Mode=TwoWay}"
-                    ToolTip.Tip="启用后，同批次 5 秒内可复用收藏。主动停止再开始时，较旧快照需确认。改收藏后请关闭。">
-            <TextBlock Text="短时复用保活收藏（实验）" Foreground="White" FontSize="13" TextWrapping="Wrap" />
-          </CheckBox>
+            <StackPanel Grid.Column="1" Spacing="3">
+              <TextBlock Text="密码:" Classes="field-label" />
+              <TextBox Classes="compact-input"
+                       Text="{Binding Password, Mode=TwoWay}"
+                       PasswordChar="*" />
+            </StackPanel>
+          </Grid>
+
+          <Border Classes="section-divider" />
+
+          <Grid ColumnDefinitions="*,*"
+                RowDefinitions="28,Auto"
+                ColumnSpacing="8"
+                RowSpacing="4">
+            <CheckBox Grid.Row="0"
+                      Grid.Column="0"
+                      Classes="compact-check"
+                      Content="自动选择批次"
+                      VerticalAlignment="Center"
+                      IsEnabled="{Binding CanEditSelectionOptions}"
+                      Foreground="{DynamicResource SidebarTextPrimaryBrush}"
+                      IsChecked="{Binding AutoSelectBatch, Mode=TwoWay}" />
+            <Button Grid.Row="0"
+                    Grid.Column="1"
+                    Content="切换批次"
+                    Classes="compact-action"
+                    Height="28"
+                    IsVisible="{Binding IsBatchPickerVisible}"
+                    Command="{Binding SwitchBatchCommand}" />
+            <CheckBox Grid.Row="1"
+                      Grid.Column="0"
+                      Classes="compact-check"
+                      Content="自动登录"
+                      VerticalAlignment="Center"
+                      IsEnabled="{Binding SupportsAutoLogin}"
+                      ToolTip.Tip="仅 Windows 支持加密保存密码并自动登录。"
+                      Foreground="{DynamicResource SidebarTextPrimaryBrush}"
+                      IsChecked="{Binding AutoLogin, Mode=TwoWay}" />
+            <CheckBox Grid.Row="1"
+                      Grid.Column="1"
+                      Classes="compact-check"
+                      Content="捡漏模式"
+                      VerticalAlignment="Center"
+                      Foreground="{DynamicResource SidebarTextPrimaryBrush}"
+                      IsChecked="{Binding IsScavengeMode, Mode=TwoWay}"
+                      ToolTip.Tip="课容量已满时不再放弃，持续等待他人退课，并把重试间隔放宽到 200-500 毫秒。适合退补选期间长时间挂机。" />
+          </Grid>
+
+          <Border Classes="section-divider" />
+
+          <StackPanel Spacing="5" IsEnabled="{Binding CanEditSelectionOptions}">
+            <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+              <StackPanel Grid.Column="0" Spacing="3">
+                <TextBlock Text="定时启动（北京时间）" Classes="field-label" />
+                <TextBox Classes="compact-input"
+                         Text="{Binding ScheduledStartText, Mode=TwoWay}" />
+                <StackPanel Spacing="1">
+                  <TextBlock Text="yyyy-MM-dd HH:mm:ss" Classes="field-hint" />
+                  <TextBlock Text="留空立即启动" Classes="field-hint" />
+                </StackPanel>
+              </StackPanel>
+
+              <StackPanel Grid.Column="1" Spacing="3">
+                <TextBlock Text="优先教学班 ID（可选）" Classes="field-label" />
+                <TextBox Classes="compact-input"
+                         Text="{Binding PriorityCourseId, Mode=TwoWay}"
+                         IsEnabled="{Binding IsPriorityCourseEnabled}" />
+                <TextBlock Text="已启用选课组时，单班优先仅用于未分组收藏"
+                           Foreground="{DynamicResource SidebarTextWarningBrush}"
+                           FontSize="11"
+                           TextWrapping="Wrap"
+                           IsVisible="{Binding IsGroupsEnabled}" />
+              </StackPanel>
+            </Grid>
+
+            <CheckBox Classes="compact-check"
+                      MinHeight="24"
+                      IsChecked="{Binding UseFavoriteCache, Mode=TwoWay}"
+                      ToolTip.Tip="启用后，同批次 5 秒内可复用收藏。主动停止再开始时，较旧快照需确认。改收藏后请关闭。">
+              <TextBlock Text="短时复用保活收藏（实验）"
+                         Foreground="{DynamicResource SidebarTextPrimaryBrush}"
+                         FontSize="12"
+                         TextWrapping="Wrap" />
+            </CheckBox>
+          </StackPanel>
+
+          <Border Background="{DynamicResource SidebarSubtleSurfaceBrush}"
+                  BorderBrush="{DynamicResource SidebarBorderBrush}"
+                  BorderThickness="1"
+                  CornerRadius="6"
+                  Padding="8,5"
+                  IsVisible="{Binding AreAfterLoginButtonsVisible}">
+            <StackPanel Spacing="2">
+              <TextBlock Text="{Binding GroupsStatusText}"
+                         Foreground="{DynamicResource SidebarTextPrimaryBrush}"
+                         FontSize="11.5"
+                         FontWeight="SemiBold"
+                         TextWrapping="Wrap" />
+              <TextBlock Text="未分组照常独立选；单班优先仅用于未分组"
+                         Foreground="{DynamicResource SidebarTextSecondaryBrush}"
+                         FontSize="11"
+                         TextWrapping="Wrap"
+                         IsVisible="{Binding IsGroupsEnabled}" />
+              <TextBlock Text="提醒：旧方案升级后，未分组收藏也会一并提交。"
+                         Foreground="{DynamicResource SidebarTextWarningBrush}"
+                         FontSize="11"
+                         TextWrapping="Wrap"
+                         IsVisible="{Binding IsGroupsEnabled}" />
+              <TextBlock Text="风险：严格优先级可能错过备选，略微增加组内一门都选不上的风险。"
+                         Foreground="{DynamicResource SidebarTextWarningBrush}"
+                         FontSize="11"
+                         TextWrapping="Wrap"
+                         IsVisible="{Binding IsGroupsEnabled}" />
+            </StackPanel>
+          </Border>
         </StackPanel>
-      </StackPanel>
-    </ScrollViewer>
+      </ScrollViewer>
 
-    <StackPanel Grid.Row="1" Spacing="6" Margin="0,6,16,0">
-      <Button Content="登录"
-              Height="32"
-              IsVisible="{Binding CanLogin}"
-              Command="{Binding LoginCommand}" />
-      <Button Content="开始选课"
-              Height="32"
-              IsVisible="{Binding CanStartSelection}"
-              IsEnabled="{Binding CanStartSelection}"
-              Command="{Binding StartSelectCourseCommand}" />
-      <Button Content="停止选课"
-              Height="32"
-              IsVisible="{Binding IsSelectionRunning}"
-              Command="{Binding StopSelectCourseCommand}" />
-      <Button Content="查询课程"
-              Height="32"
-              IsVisible="{Binding AreAfterLoginButtonsVisible}"
-              Command="{Binding QueryCoursesCommand}" />
-    </StackPanel>
-  </Grid>
+      <Border Grid.Row="1"
+              BorderThickness="0,1,0,0"
+              BorderBrush="{DynamicResource SidebarDividerBrush}"
+              Margin="0,6,0,0"
+              Padding="0,8,0,0">
+        <StackPanel Spacing="6">
+          <Button Content="登录"
+                  Classes="accent primary-action"
+                  IsVisible="{Binding CanLogin}"
+                  Command="{Binding LoginCommand}" />
+          <Button Content="开始选课"
+                  Classes="accent primary-action"
+                  IsVisible="{Binding CanStartSelection}"
+                  IsEnabled="{Binding CanStartSelection}"
+                  Command="{Binding StartSelectCourseCommand}" />
+          <Button Content="停止选课"
+                  Classes="stop-action"
+                  IsVisible="{Binding IsSelectionRunning}"
+                  Command="{Binding StopSelectCourseCommand}" />
+
+          <Grid ColumnDefinitions="*,*"
+                RowDefinitions="Auto,Auto"
+                ColumnSpacing="8"
+                RowSpacing="6"
+                IsVisible="{Binding AreAfterLoginButtonsVisible}">
+            <Button Grid.Row="0"
+                    Grid.Column="0"
+                    Content="查询课程"
+                    Classes="compact-action"
+                    IsVisible="{Binding AreAfterLoginButtonsVisible}"
+                    Command="{Binding QueryCoursesCommand}" />
+            <Button Grid.Row="0"
+                    Grid.Column="1"
+                    Content="读取收藏列表"
+                    Classes="compact-action"
+                    IsVisible="{Binding AreAfterLoginButtonsVisible}"
+                    IsEnabled="{Binding CanViewFavorites}"
+                    ToolTip.Tip="实时读取当前收藏课程（只读，显示名称、教学班号、教师与时间地点）。"
+                    Command="{Binding ViewFavoritesCommand}" />
+            <Button Grid.Row="1"
+                    Grid.Column="0"
+                    Content="检查时间冲突"
+                    Classes="compact-action"
+                    IsVisible="{Binding AreAfterLoginButtonsVisible}"
+                    IsEnabled="{Binding CanCheckSchedule}"
+                    ToolTip.Tip="读取收藏、已选与推荐课程并生成非阻断时间冲突报告（不会在启动选课时自动等待）。"
+                    Command="{Binding CheckScheduleConflictsCommand}" />
+            <Button Grid.Row="1"
+                    Grid.Column="1"
+                    Content="选课组"
+                    Classes="compact-action"
+                    IsVisible="{Binding AreAfterLoginButtonsVisible}"
+                    IsEnabled="{Binding CanEditGroups}"
+                    ToolTip.Tip="配置选课组。启用后组内严格优先，未分组照常独立选；单班优先仅用于未分组。风险：严格优先级可能错过备选，略微增加组内一门都选不上的风险。"
+                    Command="{Binding EditGroupsCommand}" />
+          </Grid>
+
+          <Border BorderThickness="0,1,0,0"
+                  BorderBrush="{DynamicResource SidebarDividerBrush}"
+                  Margin="0,2,0,0"
+                  Padding="0,7,0,0"
+                  IsVisible="{Binding AreAfterLoginButtonsVisible}">
+            <Button Content="已选课程 / 退课"
+                    Classes="danger-outline"
+                    IsVisible="{Binding AreAfterLoginButtonsVisible}"
+                    IsEnabled="{Binding CanManageEnrolled}"
+                    Command="{Binding ManageEnrolledCommand}" />
+          </Border>
+        </StackPanel>
+      </Border>
+    </Grid>
+  </Border>
 </UserControl>

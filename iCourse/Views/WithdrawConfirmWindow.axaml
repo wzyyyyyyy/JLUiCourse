@@ -1,0 +1,70 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="iCourse.Views.WithdrawConfirmWindow"
+        Title="确认退课"
+        Width="520"
+        Height="380"
+        MinWidth="440"
+        MinHeight="320"
+        WindowStartupLocation="CenterOwner"
+        Background="#20242C"
+        RequestedThemeVariant="Dark">
+  <Grid Margin="22" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="12">
+    <TextBlock Text="确认退出该教学班？"
+               FontSize="18"
+               FontWeight="Bold"
+               Foreground="White"
+               TextWrapping="Wrap" />
+
+    <Border Grid.Row="1"
+            Background="#5A4315"
+            BorderBrush="#D6A443"
+            BorderThickness="1"
+            CornerRadius="8"
+            Padding="12,9">
+      <TextBlock x:Name="WarningText"
+                 Text="退课后名额难以恢复，可能立刻被他人占用。请仔细核对以下课程信息，默认操作为取消。"
+                 TextWrapping="Wrap"
+                 Foreground="#FFE4B5"
+                 FontWeight="SemiBold" />
+    </Border>
+
+    <ScrollViewer Grid.Row="2">
+      <Grid ColumnDefinitions="Auto,*"
+            RowDefinitions="Auto,Auto,Auto,Auto,Auto"
+            ColumnSpacing="12"
+            RowSpacing="8">
+        <TextBlock Text="课程：" Foreground="#B8C0CC" />
+        <TextBlock Grid.Column="1" x:Name="CourseNameText" Foreground="White" TextWrapping="Wrap" />
+
+        <TextBlock Grid.Row="1" Text="班号：" Foreground="#B8C0CC" />
+        <TextBlock Grid.Row="1" Grid.Column="1" x:Name="CourseIdText" Foreground="White" TextWrapping="Wrap" />
+
+        <TextBlock Grid.Row="2" Text="教师：" Foreground="#B8C0CC" />
+        <TextBlock Grid.Row="2" Grid.Column="1" x:Name="TeacherText" Foreground="White" TextWrapping="Wrap" />
+
+        <TextBlock Grid.Row="3" Text="时间地点：" Foreground="#B8C0CC" />
+        <TextBlock Grid.Row="3" Grid.Column="1" x:Name="ScheduleText" Foreground="White" TextWrapping="Wrap" />
+
+        <TextBlock Grid.Row="4" Text="类型：" Foreground="#B8C0CC" />
+        <TextBlock Grid.Row="4" Grid.Column="1" x:Name="ClassTypeText" Foreground="White" TextWrapping="Wrap" />
+      </Grid>
+    </ScrollViewer>
+
+    <StackPanel Grid.Row="3"
+                Orientation="Horizontal"
+                HorizontalAlignment="Right"
+                Spacing="10">
+      <Button x:Name="CancelWithdraw"
+              Content="取消"
+              IsDefault="True"
+              IsCancel="True"
+              AutomationProperties.Name="取消退课" />
+      <Button x:Name="ConfirmWithdraw"
+              Content="确认退课"
+              Background="#A13A3A"
+              Foreground="White"
+              AutomationProperties.Name="确认退课" />
+    </StackPanel>
+  </Grid>
+</Window>
