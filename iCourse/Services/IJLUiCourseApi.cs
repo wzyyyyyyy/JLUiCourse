@@ -6,6 +6,8 @@ namespace iCourse.Services;
 
 public interface IJLUiCourseApi
 {
+    bool UseFavoriteCache { get; set; }
+    string PriorityCourseId { get; set; }
     Task LoginAsync(string username, string password);
     Task StartSelectClassAsync();
     void StopSelectClass();

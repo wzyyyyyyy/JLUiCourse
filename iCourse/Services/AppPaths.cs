@@ -8,7 +8,7 @@ public sealed class AppPaths : IAppPaths
     public AppPaths()
     {
         var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-        DataDirectory = Path.Combine(appData, "JLUiCourse");
+        DataDirectory = Path.Combine(appData, "JLUiCourse-OfflineOpt");
         LogDirectory = Path.Combine(DataDirectory, "Logs");
         CredentialsFilePath = Path.Combine(DataDirectory, "credentials.json");
         NoShowDisclaimerFilePath = Path.Combine(DataDirectory, ".noshow");

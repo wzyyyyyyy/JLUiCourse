@@ -103,16 +103,48 @@ public sealed class CourseSelectionResponseClassifierTests
         Assert.Equal(CourseSelectionDecision.TerminalFailure, result.Decision);
     }
 
-    [Fact]
-    public void Classify_Http429CapacityFullMessage_ReturnsTerminalFailure()
+    [Theory]
+    [InlineData("课容量已满")]
+    [InlineData("批次已结束")]
+    [InlineData("已在选课结果中")]
+    [InlineData("选课成功")]
+    public void Classify_Http429OverridesBusinessMessage(string message)
     {
         var attempt = new CourseSelectionAttempt(
             HttpStatusCode.TooManyRequests,
-            JsonMessage("课容量已满"));
+            $$"""{"code":200,"msg":"{{message}}"}""",
+            TimeSpan.FromSeconds(45));
 
         var result = classifier.Classify(attempt);
 
-        Assert.Equal(CourseSelectionDecision.TerminalFailure, result.Decision);
+        Assert.Equal(CourseSelectionDecision.RateLimited, result.Decision);
+        Assert.Equal(attempt.RetryAfter, result.RetryAfter);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, CourseSelectionDecision.TerminalFailure)]
+    [InlineData(HttpStatusCode.Forbidden, CourseSelectionDecision.TerminalFailure)]
+    [InlineData(HttpStatusCode.InternalServerError, CourseSelectionDecision.Retry)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, CourseSelectionDecision.Retry)]
+    public void Classify_HttpFailureOverridesSuccess(HttpStatusCode status, CourseSelectionDecision expected)
+    {
+        var attempt = new CourseSelectionAttempt(status, """{"code":200,"msg":"已在选课结果中"}""");
+
+        Assert.Equal(expected, classifier.Classify(attempt).Decision);
+    }
+
+    [Theory]
+    [InlineData("已在选课结果中，但时间冲突", CourseSelectionDecision.TerminalFailure)]
+    [InlineData("该教学班不可选，批次已结束", CourseSelectionDecision.TerminalFailure)]
+    [InlineData("课容量已满，无选课资格", CourseSelectionDecision.TerminalFailure)]
+    [InlineData("该教学班不可选", CourseSelectionDecision.Retry)]
+    [InlineData("系统繁忙", CourseSelectionDecision.Retry)]
+    [InlineData("请求过于频繁", CourseSelectionDecision.RateLimited)]
+    public void Classify_ExplicitFailureOverridesSuccessCode(string message, CourseSelectionDecision expected)
+    {
+        var attempt = Attempt($$"""{"code":200,"msg":"{{message}}"}""");
+
+        Assert.Equal(expected, scavengingClassifier.Classify(attempt).Decision);
     }
 
     [Theory]
@@ -145,14 +177,11 @@ public sealed class CourseSelectionResponseClassifierTests
         Assert.Equal(message, result.Reason);
     }
 
-    [Theory]
-    [InlineData(HttpStatusCode.TooManyRequests)]
-    [InlineData(HttpStatusCode.ServiceUnavailable)]
-    public void Classify_TransientHttpStatusWithPermanentJsonMessage_ReturnsTerminalFailure(
-        HttpStatusCode statusCode)
+    [Fact]
+    public void Classify_Http503WithPermanentJsonMessage_ReturnsTerminalFailure()
     {
         var attempt = new CourseSelectionAttempt(
-            statusCode,
+            HttpStatusCode.ServiceUnavailable,
             JsonMessage("批次已结束"));
 
         var result = classifier.Classify(attempt);

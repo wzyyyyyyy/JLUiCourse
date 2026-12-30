@@ -10,6 +10,132 @@ namespace iCourse.Tests.ViewModels;
 public sealed class MainWindowViewModelTests
 {
     [Fact]
+    public async Task Uncheck_OnlyPromptsAfterConfirmation_CancelPreservesBatchAndCanReopen()
+    {
+        var dialogs = new FakeDialogService();
+        var (vm, messenger, api) = CreateViewModel(dialogs: dialogs);
+        vm.AutoSelectBatch = true;
+        vm.AutoSelectBatch = false;
+        Assert.Empty(dialogs.BatchRequests);
+        Assert.False(vm.SwitchBatchCommand.CanExecute(null));
+
+        BatchInfo[] choices = [new() { batchId = "old" }, new() { batchId = "new" }];
+        vm.AutoSelectBatch = true;
+        messenger.Send(new SetBatchFinishedMessage(choices[0], choices));
+        vm.AutoSelectBatch = false;
+        Assert.Same(choices, Assert.Single(dialogs.BatchRequests));
+        Assert.Empty(api.BatchChanges);
+        Assert.True(vm.CanStartSelection);
+
+        dialogs.Choice = Task.FromResult<BatchInfo?>(choices[1]);
+        await vm.SwitchBatchCommand.ExecuteAsync(null);
+        Assert.Equal(2, dialogs.BatchRequests.Count);
+        Assert.Same(choices[1], Assert.Single(api.BatchChanges));
+    }
+
+    [Fact]
+    public void AutomaticBatch_UncheckBeforeDispatch_PromptsOnceOnly()
+    {
+        var dialogs = new FakeDialogService();
+        var dispatcher = new RecordingDispatcher();
+        var (vm, messenger, _) = CreateViewModel(dispatcher: dispatcher, dialogs: dialogs);
+        vm.AutoSelectBatch = true;
+        var batch = new BatchInfo { batchId = "old" };
+        messenger.Send(new SetBatchFinishedMessage(batch, [batch], Automatic: true));
+        vm.AutoSelectBatch = false;
+        Assert.Empty(dialogs.BatchRequests);
+        dispatcher.Drain();
+        Assert.Single(dialogs.BatchRequests);
+        messenger.Send(new SetBatchFinishedMessage(batch, [batch]));
+        dispatcher.Drain();
+        Assert.Single(dialogs.BatchRequests);
+    }
+
+    [Fact]
+    public async Task PendingBatch_RequiresManualConfirmation_CancelCanReopenAndSuccessRestoresActions()
+    {
+        var dialogs = new FakeDialogService();
+        var (vm, messenger, api) = CreateViewModel(dialogs: dialogs);
+        BatchInfo[] choices = [new() { batchId = "new" }];
+        messenger.Send(new SetBatchFinishedMessage(new BatchInfo(), [new BatchInfo()]));
+        messenger.Send(new BatchConfirmationPendingMessage(choices, "批次待确认"));
+        Assert.False(vm.CanLogin);
+        Assert.True(vm.IsBatchPickerVisible);
+        Assert.True(vm.SwitchBatchCommand.CanExecute(null));
+        Assert.False(vm.StartSelectCourseCommand.CanExecute(null));
+        Assert.False(vm.QueryCoursesCommand.CanExecute(null));
+        Assert.Empty(dialogs.BatchRequests);
+        await vm.StartSelectCourseCommand.ExecuteAsync(null);
+        await vm.QueryCoursesCommand.ExecuteAsync(null);
+        Assert.Equal(0, api.StartCallCount);
+        Assert.Equal(0, dialogs.QueryCount);
+        await vm.SwitchBatchCommand.ExecuteAsync(null);
+        Assert.Empty(api.BatchChanges);
+        Assert.True(vm.SwitchBatchCommand.CanExecute(null));
+        Assert.Equal("批次待确认", vm.BannerText);
+        dialogs.Choice = Task.FromResult<BatchInfo?>(choices[0]);
+        await vm.SwitchBatchCommand.ExecuteAsync(null);
+        Assert.Equal(2, dialogs.BatchRequests.Count);
+        Assert.All(dialogs.BatchRequests, request => Assert.Same(choices, request));
+        Assert.Same(choices[0], Assert.Single(api.BatchChanges));
+        Assert.False(vm.CanStartSelection);
+        messenger.Send(new SetBatchFinishedMessage(choices[0], choices));
+        Assert.False(vm.IsBannerVisible);
+        Assert.True(vm.CanStartSelection);
+        Assert.True(vm.QueryCoursesCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task QueryInProgress_PreventsSwitchUntilDialogCloses()
+    {
+        var close = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var dialogs = new FakeDialogService { Query = close.Task };
+        var (vm, messenger, _) = CreateViewModel(dialogs: dialogs);
+        messenger.Send(new SetBatchFinishedMessage(new BatchInfo()));
+        var query = vm.QueryCoursesCommand.ExecuteAsync(null);
+        Assert.False(vm.SwitchBatchCommand.CanExecute(null));
+        await vm.SwitchBatchCommand.ExecuteAsync(null);
+        Assert.Empty(dialogs.BatchRequests);
+        close.SetResult();
+        await query;
+        Assert.True(vm.SwitchBatchCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task SwitchBatch_ExcludesSelectionAndReentry_AndIgnoresExpiredChoice()
+    {
+        var choice = new TaskCompletionSource<BatchInfo?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var dialogs = new FakeDialogService { Choice = choice.Task };
+        var (vm, messenger, api) = CreateViewModel(dialogs: dialogs);
+        var batch = new BatchInfo { batchId = "batch" };
+        messenger.Send(new SetBatchFinishedMessage(batch, [batch]));
+        api.HoldStartOpen();
+        var run = vm.StartSelectCourseCommand.ExecuteAsync(null);
+        vm.AutoSelectBatch = true;
+        vm.AutoSelectBatch = false;
+        Assert.False(vm.SwitchBatchCommand.CanExecute(null));
+        await vm.SwitchBatchCommand.ExecuteAsync(null);
+        Assert.Empty(dialogs.BatchRequests);
+        api.CompleteStart();
+        await run;
+
+        var switching = vm.SwitchBatchCommand.ExecuteAsync(null);
+        Assert.False(vm.CanStartSelection);
+        Assert.False(vm.QueryCoursesCommand.CanExecute(null));
+        await vm.QueryCoursesCommand.ExecuteAsync(null);
+        Assert.Equal(0, dialogs.QueryCount);
+        await vm.StartSelectCourseCommand.ExecuteAsync(null);
+        await vm.SwitchBatchCommand.ExecuteAsync(null);
+        Assert.Single(dialogs.BatchRequests);
+        Assert.Equal(1, api.StartCallCount);
+        messenger.Send(new SessionExpiredMessage());
+        choice.SetResult(batch);
+        await switching;
+        Assert.Empty(api.BatchChanges);
+        Assert.False(vm.IsSwitchingBatch);
+    }
+
+    [Fact]
     public void InitialState_HidesProgressAndOnlyAllowsLogin()
     {
         var (viewModel, _, _) = CreateViewModel();
@@ -102,7 +228,9 @@ public sealed class MainWindowViewModelTests
 
         Assert.Equal("student", credentials.Username);
         Assert.Equal("secret", credentials.Password);
-        Assert.True(credentials.AutoLogin);
+        Assert.Equal(OperatingSystem.IsWindows(), credentials.AutoLogin);
+        Assert.Equal(credentials.AutoLogin, viewModel.AutoLogin);
+        Assert.Equal(OperatingSystem.IsWindows(), viewModel.SupportsAutoLogin);
         Assert.True(credentials.AutoSelectBatch);
     }
 
@@ -303,6 +431,119 @@ public sealed class MainWindowViewModelTests
     }
 
     [Fact]
+    public async Task FailedRequests_ShowFeedbackAndRestoreControls()
+    {
+        var api = new FakeApi { FailRequests = true };
+        var (vm, _, _) = CreateViewModel(api);
+        vm.Username = "student";
+        vm.Password = "password";
+        await vm.LoginCommand.ExecuteAsync(null);
+        Assert.True(vm.IsBannerError);
+        Assert.True(vm.CanLogin);
+
+        var dialogs = new FakeDialogService();
+        var query = new QueryCourseWindowViewModel(api, dialogs);
+        await query.InitializeAsync();
+        Assert.True(query.ButtonEnabled);
+        await query.NextPageCommand.ExecuteAsync(null);
+        Assert.Equal(1, query.CurrentPage);
+        Assert.True(query.ButtonEnabled);
+        await query.AddToFavoritesCommand.ExecuteAsync(new Course());
+        Assert.True(query.ButtonEnabled);
+        Assert.Equal(new[] { "查询失败", "查询失败", "收藏失败" }, dialogs.Titles);
+    }
+
+    [Fact]
+    public void ScheduledTime_UsesBeijingOffsetRegardlessOfDeviceZone()
+    {
+        Assert.True(MainWindowViewModel.TryParseBeijingTime("2030-01-01 00:01:02", out var target));
+        Assert.Equal(new DateTimeOffset(2029, 12, 31, 16, 1, 2, TimeSpan.Zero), target);
+    }
+
+    [Theory]
+    [InlineData("09:00", "yyyy-MM-dd HH:mm:ss")]
+    [InlineData("2099-02-30 09:00:00", "yyyy-MM-dd HH:mm:ss")]
+    [InlineData("2000-01-01 09:00:00", "已过")]
+    public async Task InvalidSchedule_DoesNotStart(string schedule, string error)
+    {
+        var (vm, messenger, api) = CreateViewModel();
+        messenger.Send(new SetBatchFinishedMessage(new BatchInfo { batchId = "batch" }));
+        vm.ScheduledStartText = schedule;
+        await vm.StartSelectCourseCommand.ExecuteAsync(null);
+
+        Assert.Equal(0, api.StartCallCount);
+        Assert.True(vm.CanStartSelection);
+        Assert.True(vm.IsBannerError);
+        Assert.Contains(error, vm.BannerText);
+    }
+
+    [Fact]
+    public async Task ScheduledWait_RejectsDuplicatesAndCanBeStoppedBeforeStarting()
+    {
+        var (vm, messenger, api) = CreateViewModel();
+        messenger.Send(new SetBatchFinishedMessage(new BatchInfo { batchId = "batch" }));
+        vm.ScheduledStartText = "2099-12-31 23:59:59";
+        var pending = vm.StartSelectCourseCommand.ExecuteAsync(null);
+        Assert.True(vm.IsSelectionRunning);
+        Assert.Contains("北京时间", vm.BannerText);
+        Assert.False(vm.CanStartSelection);
+        await vm.StartSelectCourseCommand.ExecuteAsync(null).WaitAsync(TimeSpan.FromSeconds(3));
+        vm.StopSelectCourseCommand.Execute(null);
+        await pending.WaitAsync(TimeSpan.FromSeconds(3));
+
+        Assert.Equal(0, api.StartCallCount);
+        Assert.Equal(0, api.StopCallCount);
+        Assert.True(vm.CanStartSelection);
+        Assert.Contains("取消", vm.BannerText);
+        vm.ScheduledStartText = "";
+        await vm.StartSelectCourseCommand.ExecuteAsync(null);
+        Assert.Equal(1, api.StartCallCount);
+    }
+
+    [Fact]
+    public async Task SessionExpiry_CancelsWaitAndPreservesLoginPrompt()
+    {
+        var (vm, messenger, api) = CreateViewModel();
+        messenger.Send(new SetBatchFinishedMessage(new BatchInfo { batchId = "batch" }));
+        vm.ScheduledStartText = "2099-12-31 23:59:59";
+        var pending = vm.StartSelectCourseCommand.ExecuteAsync(null);
+        messenger.Send(new SessionExpiredMessage());
+        await pending.WaitAsync(TimeSpan.FromSeconds(3));
+        messenger.Send(new CourseSelectionRunCompletedMessage(true));
+
+        Assert.Equal(0, api.StartCallCount);
+        Assert.True(vm.CanLogin);
+        Assert.False(vm.CanStartSelection);
+        Assert.True(vm.IsBannerError);
+        Assert.Contains("重新登录", vm.BannerText);
+        messenger.Send(new SetBatchFinishedMessage(new BatchInfo { batchId = "new" }));
+        Assert.True(vm.CanStartSelection);
+        Assert.False(vm.IsBannerVisible);
+    }
+
+    [Fact]
+    public async Task ImmediateStart_UsesOptInCacheAndTrimmedPriorityAndResetsBoth()
+    {
+        var (vm, messenger, api) = CreateViewModel();
+        messenger.Send(new SetBatchFinishedMessage(new BatchInfo { batchId = "batch" }));
+        Assert.False(vm.UseFavoriteCache);
+        Assert.Empty(vm.ScheduledStartText);
+        vm.UseFavoriteCache = true;
+        Assert.True(api.UseFavoriteCache);
+        vm.PriorityCourseId = "  00123  ";
+        await vm.StartSelectCourseCommand.ExecuteAsync(null);
+        Assert.Equal("00123", api.PriorityCourseId);
+        Assert.True(api.UseFavoriteCache);
+
+        vm.UseFavoriteCache = false;
+        vm.PriorityCourseId = " ";
+        await vm.StartSelectCourseCommand.ExecuteAsync(null);
+        Assert.False(api.UseFavoriteCache);
+        Assert.Empty(api.PriorityCourseId);
+        Assert.Equal(2, api.StartCallCount);
+    }
+
+    [Fact]
     public async Task StartWhileFavoritePrefetchIsPending_ShowsInfoAndRejectsDuplicate()
     {
         var api = new FakeApi();
@@ -374,7 +615,8 @@ public sealed class MainWindowViewModelTests
 
     private static (MainWindowViewModel ViewModel, WeakReferenceMessenger Messenger, FakeApi Api) CreateViewModel(
         FakeApi? api = null,
-        IUiDispatcher? dispatcher = null)
+        IUiDispatcher? dispatcher = null,
+        FakeDialogService? dialogs = null)
     {
         var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
@@ -386,7 +628,7 @@ public sealed class MainWindowViewModelTests
         var viewModel = new MainWindowViewModel(
             api,
             credentials,
-            new FakeDialogService(),
+            dialogs ?? new FakeDialogService(),
             dispatcher,
             messenger);
 
@@ -435,15 +677,25 @@ public sealed class MainWindowViewModelTests
     private sealed class FakeApi : IJLUiCourseApi
     {
         private TaskCompletionSource<bool>? startCompletion;
+        public bool UseFavoriteCache { get; set; }
+        public string PriorityCourseId { get; set; } = string.Empty;
 
         public int StartCallCount { get; private set; }
         public int StopCallCount { get; private set; }
 
-        public Task AddToFavoritesAsync(Course course) => Task.CompletedTask;
-        public Task LoginAsync(string username, string password) => Task.CompletedTask;
-        public Task<List<Course>> QueryCoursesAsync(int index, int pageMaxSize) => Task.FromResult(new List<Course>());
+        public bool FailRequests { get; init; }
+        public Task AddToFavoritesAsync(Course course) => FailRequests ? Task.FromException(new TimeoutException()) : Task.CompletedTask;
+        public Task LoginAsync(string username, string password) => FailRequests ? Task.FromException(new TimeoutException()) : Task.CompletedTask;
+        public Task<List<Course>> QueryCoursesAsync(int index, int pageMaxSize) => FailRequests
+            ? Task.FromException<List<Course>>(new TimeoutException())
+            : Task.FromResult(new List<Course>());
         public Task<List<Course>> QueryCoursesAsync(int index, int pageMaxSize, string key) => Task.FromResult(new List<Course>());
-        public Task SetBatchIdAsync(BatchInfo batch) => Task.CompletedTask;
+        public List<BatchInfo> BatchChanges { get; } = [];
+        public Task SetBatchIdAsync(BatchInfo batch)
+        {
+            BatchChanges.Add(batch);
+            return Task.CompletedTask;
+        }
 
         public Task StartSelectClassAsync()
         {
@@ -469,9 +721,26 @@ public sealed class MainWindowViewModelTests
 
     private sealed class FakeDialogService : IDialogService
     {
-        public Task<BatchInfo?> SelectBatchAsync(IReadOnlyList<BatchInfo> batches) => Task.FromResult<BatchInfo?>(null);
+        public List<IReadOnlyList<BatchInfo>> BatchRequests { get; } = [];
+        public Task<BatchInfo?> Choice { get; set; } = Task.FromResult<BatchInfo?>(null);
+        public Task<BatchInfo?> SelectBatchAsync(IReadOnlyList<BatchInfo> batches)
+        {
+            BatchRequests.Add(batches);
+            return Choice;
+        }
         public Task<string?> ShowCaptchaAsync(string base64Image) => Task.FromResult<string?>(null);
-        public Task ShowMessageAsync(string title, string message) => Task.CompletedTask;
-        public Task ShowQueryCoursesAsync() => Task.CompletedTask;
+        public List<string> Titles { get; } = [];
+        public Task ShowMessageAsync(string title, string message)
+        {
+            Titles.Add(title);
+            return Task.CompletedTask;
+        }
+        public int QueryCount { get; private set; }
+        public Task Query { get; init; } = Task.CompletedTask;
+        public Task ShowQueryCoursesAsync()
+        {
+            QueryCount++;
+            return Query;
+        }
     }
 }

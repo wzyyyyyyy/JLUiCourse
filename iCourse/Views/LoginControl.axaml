@@ -1,40 +1,65 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="iCourse.Views.LoginControl">
-  <StackPanel Spacing="12" Width="180">
-    <TextBlock Text="账号:" Foreground="White" FontSize="14" />
-    <TextBox Text="{Binding Username, Mode=TwoWay}" />
+  <Grid RowDefinitions="*,Auto" Margin="8,0">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+      <StackPanel Spacing="6" Margin="0,0,16,8">
+        <TextBlock Text="账号:" Foreground="White" FontSize="14" />
+        <TextBox Text="{Binding Username, Mode=TwoWay}" />
 
-    <TextBlock Text="密码:" Foreground="White" FontSize="14" />
-    <TextBox Text="{Binding Password, Mode=TwoWay}" PasswordChar="*" />
+        <TextBlock Text="密码:" Foreground="White" FontSize="14" />
+        <TextBox Text="{Binding Password, Mode=TwoWay}" PasswordChar="*" />
 
-    <CheckBox Content="自动选择批次"
-              Foreground="White"
-              IsChecked="{Binding AutoSelectBatch, Mode=TwoWay}" />
-    <CheckBox Content="自动登录"
-              Foreground="White"
-              IsChecked="{Binding AutoLogin, Mode=TwoWay}" />
-    <CheckBox Content="捡漏模式"
-              Foreground="White"
-              IsChecked="{Binding IsScavengeMode, Mode=TwoWay}"
-              ToolTip.Tip="课容量已满时不再放弃，持续等待他人退课，并把重试间隔放宽到 200-500 毫秒。适合退补选期间长时间挂机。" />
+        <CheckBox Content="自动选择批次"
+                  IsEnabled="{Binding !IsSelectionRunning}"
+                  Foreground="White"
+                  IsChecked="{Binding AutoSelectBatch, Mode=TwoWay}" />
+        <Button Content="切换批次" Height="32"
+                IsVisible="{Binding IsBatchPickerVisible}"
+                Command="{Binding SwitchBatchCommand}" />
+        <CheckBox Content="自动登录"
+                  IsEnabled="{Binding SupportsAutoLogin}"
+                  ToolTip.Tip="仅 Windows 支持加密保存密码并自动登录。"
+                  Foreground="White"
+                  IsChecked="{Binding AutoLogin, Mode=TwoWay}" />
+        <CheckBox Content="捡漏模式"
+                  Foreground="White"
+                  IsChecked="{Binding IsScavengeMode, Mode=TwoWay}"
+                  ToolTip.Tip="课容量已满时不再放弃，持续等待他人退课，并把重试间隔放宽到 200-500 毫秒。适合退补选期间长时间挂机。" />
 
-    <Button Content="登录"
-            Height="32"
-            IsVisible="{Binding CanLogin}"
-            Command="{Binding LoginCommand}" />
-    <Button Content="开始选课"
-            Height="32"
-            IsVisible="{Binding AreAfterLoginButtonsVisible}"
-            IsEnabled="{Binding CanStartSelection}"
-            Command="{Binding StartSelectCourseCommand}" />
-    <Button Content="停止选课"
-            Height="32"
-            IsVisible="{Binding IsSelectionRunning}"
-            Command="{Binding StopSelectCourseCommand}" />
-    <Button Content="查询课程"
-            Height="32"
-            IsVisible="{Binding AreAfterLoginButtonsVisible}"
-            Command="{Binding QueryCoursesCommand}" />
-  </StackPanel>
+        <StackPanel Spacing="6" IsEnabled="{Binding !IsSelectionRunning}">
+          <TextBlock Text="定时启动（北京时间）" Foreground="White" />
+          <TextBlock Text="yyyy-MM-dd HH:mm:ss" Foreground="#B8C0CC" FontSize="13" />
+          <TextBox Text="{Binding ScheduledStartText, Mode=TwoWay}" />
+          <TextBlock Text="留空立即启动" Foreground="#B8C0CC" FontSize="13" />
+          <TextBlock Text="优先教学班 ID（可选）" Foreground="White" Margin="0,4,0,0" />
+          <TextBox Text="{Binding PriorityCourseId, Mode=TwoWay}" />
+          <CheckBox IsChecked="{Binding UseFavoriteCache, Mode=TwoWay}"
+                    ToolTip.Tip="启用后，同批次 5 秒内可复用收藏。主动停止再开始时，较旧快照需确认。改收藏后请关闭。">
+            <TextBlock Text="短时复用保活收藏（实验）" Foreground="White" FontSize="13" TextWrapping="Wrap" />
+          </CheckBox>
+        </StackPanel>
+      </StackPanel>
+    </ScrollViewer>
+
+    <StackPanel Grid.Row="1" Spacing="6" Margin="0,6,16,0">
+      <Button Content="登录"
+              Height="32"
+              IsVisible="{Binding CanLogin}"
+              Command="{Binding LoginCommand}" />
+      <Button Content="开始选课"
+              Height="32"
+              IsVisible="{Binding CanStartSelection}"
+              IsEnabled="{Binding CanStartSelection}"
+              Command="{Binding StartSelectCourseCommand}" />
+      <Button Content="停止选课"
+              Height="32"
+              IsVisible="{Binding IsSelectionRunning}"
+              Command="{Binding StopSelectCourseCommand}" />
+      <Button Content="查询课程"
+              Height="32"
+              IsVisible="{Binding AreAfterLoginButtonsVisible}"
+              Command="{Binding QueryCoursesCommand}" />
+    </StackPanel>
+  </Grid>
 </UserControl>

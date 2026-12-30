@@ -13,6 +13,105 @@ namespace iCourse.Tests.Helpers;
 public sealed class JLUiCourseApiTests
 {
     [Fact]
+    public async Task LoginBatch_UncheckedWithSavedMatch_AlwaysPromptsAndCancelDoesNotSubmit()
+    {
+        var handler = new StaticResponseHandler("{}");
+        var dialogs = new FakeDialogService();
+        using var fixture = CreateFixture(handler, dialogs);
+        SetPrivateField<BatchInfo?>(fixture.Api, "batch", null);
+        fixture.Credentials.LastBatchId = "saved";
+        BatchInfo[] choices = [new() { batchId = "saved" }];
+        await fixture.Api.SelectLoginBatchAsync(choices);
+        Assert.Same(choices, Assert.Single(dialogs.Requests));
+        Assert.Same(choices, Assert.Single(fixture.Pending).Batches);
+        Assert.Equal(0, handler.CallCount);
+        Assert.Equal("saved", fixture.Credentials.LastBatchId);
+    }
+
+    [Fact]
+    public async Task SwitchRejected_RestartsExistingPollAndPreservesBatch()
+    {
+        var handler = new BatchHandler();
+        using var fixture = CreateFixture(handler);
+        try
+        {
+            await fixture.Api.StartKeepOnlineAsync();
+            await handler.Before.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            await fixture.Api.SetBatchIdAsync(new BatchInfo { batchId = "rejected" });
+            await handler.After.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.Contains("batchId=batch", handler.LastReferer);
+            Assert.Contains("未开放", Assert.Single(fixture.Banners).Text);
+        }
+        finally { await fixture.Api.StopKeepOnlineAsync(); }
+    }
+
+    [Fact]
+    public async Task SwitchUncertain_KeepsSessionAndBlocksSelection()
+    {
+        var handler = new StaticResponseHandler("not-json");
+        using var fixture = CreateFixture(handler);
+        await fixture.Api.SetBatchIdAsync(new BatchInfo { batchId = "unknown" });
+        Assert.Contains("待确认", Assert.Single(fixture.Pending).Reason);
+        Assert.Empty(fixture.Expired);
+        Assert.Empty(fixture.Confirmed);
+        await fixture.Api.StartSelectClassAsync();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Api.QueryCoursesAsync(1, 10));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Api.QueryCoursesAsync(1, 10, "key"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Api.AddToFavoritesAsync(new Course()));
+        Assert.Equal(1, handler.CallCount);
+    }
+
+    [Theory]
+    [InlineData(false, "设置批次")]
+    [InlineData(true, "加载选课页面")]
+    public async Task AutomaticBatch_Uncertain_OnlyManualRetryConfirms(bool failPage, string stage)
+    {
+        var handler = new RetryBatchHandler(failPage);
+        var dialogs = new FakeDialogService();
+        using var fixture = CreateFixture(handler, dialogs);
+        SetPrivateField<BatchInfo?>(fixture.Api, "batch", null);
+        fixture.Credentials.AutoSelectBatch = true;
+        fixture.Credentials.LastBatchId = "saved";
+        BatchInfo[] choices = [new() { batchId = "saved" }, new() { batchId = "new" }];
+        try
+        {
+            await fixture.Api.SelectLoginBatchAsync(choices);
+            Assert.Equal(1, handler.Submissions);
+            Assert.Empty(dialogs.Requests);
+            Assert.Empty(fixture.Expired);
+            Assert.Empty(fixture.Confirmed);
+            var pending = Assert.Single(fixture.Pending);
+            Assert.Same(choices, pending.Batches);
+            Assert.Contains(stage, pending.Reason);
+            Assert.DoesNotContain("sensitive", pending.Reason);
+            Assert.Equal("saved", fixture.Credentials.LastBatchId);
+
+            await fixture.Api.SetBatchIdAsync(choices[1]);
+            Assert.Equal(2, handler.Submissions);
+            Assert.Same(choices[1], Assert.Single(fixture.Confirmed).BatchInfo);
+            Assert.Equal("new", fixture.Credentials.LastBatchId);
+        }
+        finally { await fixture.Api.StopKeepOnlineAsync(); }
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, "")]
+    [InlineData(HttpStatusCode.OK, "{\"code\":401}")]
+    [InlineData(HttpStatusCode.OK, "{\"code\":500,\"msg\":\"登录已过期\"}")]
+    [InlineData(HttpStatusCode.OK, "<form id='login'><input type='password'></form>")]
+    public async Task BatchExpired_RequiresLoginInsteadOfRetry(HttpStatusCode status, string body)
+    {
+        var handler = new StaticResponseHandler(body, status);
+        using var fixture = CreateFixture(handler);
+        await fixture.Api.SetBatchIdAsync(new BatchInfo { batchId = "expired" });
+        await fixture.Api.SetBatchIdAsync(new BatchInfo { batchId = "blocked" });
+        Assert.Equal(1, handler.CallCount);
+        Assert.Single(fixture.Expired);
+        Assert.Empty(fixture.Pending);
+        Assert.Contains("重新登录", Assert.Single(fixture.Banners).Text);
+    }
+
+    [Fact]
     public async Task SetBatchIdAsync_BusinessFailurePreservesBatchAndDoesNotInitializeSelection()
     {
         var handler = new StaticResponseHandler("{\"code\":500,\"msg\":\"该批次尚未开放\"}");
@@ -38,6 +137,8 @@ public sealed class JLUiCourseApiTests
 
         var run = fixture.Api.StartSelectClassAsync();
         await handler.Started.Task.WaitAsync(TimeSpan.FromSeconds(1));
+        await fixture.Api.SetBatchIdAsync(new BatchInfo { batchId = "blocked" });
+        Assert.False(handler.SawCancellation);
         fixture.Api.StopSelectClass();
 
         try
@@ -94,7 +195,7 @@ public sealed class JLUiCourseApiTests
         Assert.Equal("/xsxk/sc/clazz/list", Assert.Single(handler.Paths));
     }
 
-    private static ApiFixture CreateFixture(HttpMessageHandler handler)
+    private static ApiFixture CreateFixture(HttpMessageHandler handler, FakeDialogService? dialogs = null)
     {
         var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path.Combine(root, "Logs"));
@@ -102,10 +203,11 @@ public sealed class JLUiCourseApiTests
         var logger = new Logger(paths);
         logger.Initialize();
         var messenger = new StrongReferenceMessenger();
+        var credentials = new UserCredentials(paths);
         var api = new JLUiCourseApi(
             logger,
-            new UserCredentials(paths),
-            new FakeDialogService(),
+            credentials,
+            dialogs ?? new FakeDialogService(),
             new FakeAppLifetime(),
             new CourseSelectionEngine(
                 new CourseSelectionResponseClassifier(),
@@ -116,7 +218,7 @@ public sealed class JLUiCourseApiTests
         SetPrivateField(api, "client", http);
         SetPrivateField(api, "token", "test-token");
         SetPrivateField(api, "batch", new BatchInfo { batchId = "batch" });
-        return new ApiFixture(api, http, logger, messenger);
+        return new ApiFixture(api, http, logger, messenger) { Credentials = credentials };
     }
 
     private static void SetPrivateField<T>(JLUiCourseApi api, string name, T value)
@@ -145,6 +247,9 @@ public sealed class JLUiCourseApiTests
             this.http = http;
             this.logger = logger;
             this.messenger = messenger;
+            messenger.Register<BatchConfirmationPendingMessage>(recipient, (_, message) => Pending.Enqueue(message));
+            messenger.Register<SetBatchFinishedMessage>(recipient, (_, message) => Confirmed.Enqueue(message));
+            messenger.Register<SessionExpiredMessage>(recipient, (_, message) => Expired.Enqueue(message));
             messenger.Register<SystemBannerMessage>(
                 recipient,
                 (_, message) =>
@@ -169,8 +274,12 @@ public sealed class JLUiCourseApiTests
         }
 
         public JLUiCourseApi Api { get; }
+        public required UserCredentials Credentials { get; init; }
 
         public ConcurrentQueue<SystemBannerMessage> Banners { get; } = new();
+        public ConcurrentQueue<BatchConfirmationPendingMessage> Pending { get; } = new();
+        public ConcurrentQueue<SetBatchFinishedMessage> Confirmed { get; } = new();
+        public ConcurrentQueue<SessionExpiredMessage> Expired { get; } = new();
 
         public ConcurrentQueue<CourseSelectionRunStartedMessage> Started { get; } = new();
 
@@ -225,7 +334,44 @@ public sealed class JLUiCourseApiTests
         }
     }
 
-    private sealed class StaticResponseHandler(string body) : HttpMessageHandler
+    private sealed class BatchHandler : HttpMessageHandler
+    {
+        public TaskCompletionSource Before { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource After { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public string LastReferer { get; private set; } = string.Empty;
+        private bool rejected;
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            if (request.RequestUri?.AbsolutePath == "/xsxk/elective/user")
+            {
+                rejected = true;
+                return Task.FromResult(Response("""{"code":500,"msg":"未开放"}"""));
+            }
+            LastReferer = request.Headers.Referrer?.ToString() ?? string.Empty;
+            (rejected ? After : Before).TrySetResult();
+            return Task.FromResult(Response("""{"code":200,"data":[]}"""));
+        }
+    }
+
+    private sealed class RetryBatchHandler(bool failPage) : HttpMessageHandler
+    {
+        public int Submissions { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            if (request.RequestUri?.AbsolutePath == "/xsxk/elective/user")
+            {
+                if (++Submissions == 1 && !failPage) throw new TaskCanceledException("sensitive");
+                return Task.FromResult(Response("""{"code":200}"""));
+            }
+            if (request.RequestUri?.AbsolutePath == "/xsxk/elective/grablessons")
+                return Task.FromResult(Response(Submissions == 1 ? "sensitive" : "<html></html>"));
+            return Task.FromResult(Response("""{"code":200,"data":[]}"""));
+        }
+    }
+
+    private sealed class StaticResponseHandler(string body, HttpStatusCode status = HttpStatusCode.OK) : HttpMessageHandler
     {
         private int callCount;
 
@@ -239,7 +385,7 @@ public sealed class JLUiCourseApiTests
         {
             Interlocked.Increment(ref callCount);
             Paths.Enqueue(request.RequestUri?.AbsolutePath ?? string.Empty);
-            return Task.FromResult(Response(body));
+            return Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(body) });
         }
     }
 
@@ -250,7 +396,12 @@ public sealed class JLUiCourseApiTests
     {
         public Task ShowMessageAsync(string title, string message) => Task.CompletedTask;
         public Task<string?> ShowCaptchaAsync(string base64Image) => Task.FromResult<string?>(null);
-        public Task<BatchInfo?> SelectBatchAsync(IReadOnlyList<BatchInfo> batches) => Task.FromResult<BatchInfo?>(null);
+        public List<IReadOnlyList<BatchInfo>> Requests { get; } = [];
+        public Task<BatchInfo?> SelectBatchAsync(IReadOnlyList<BatchInfo> batches)
+        {
+            Requests.Add(batches);
+            return Task.FromResult<BatchInfo?>(null);
+        }
         public Task ShowQueryCoursesAsync() => Task.CompletedTask;
     }
 

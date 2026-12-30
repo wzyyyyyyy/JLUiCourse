@@ -7,7 +7,7 @@ using System.Threading.Tasks;
 
 namespace iCourse.ViewModels;
 
-public partial class QueryCourseWindowViewModel(IJLUiCourseApi api) : ObservableObject
+public partial class QueryCourseWindowViewModel(IJLUiCourseApi api, IDialogService dialogs) : ObservableObject
 {
     [ObservableProperty]
     private List<Course> courses = [];
@@ -21,11 +21,7 @@ public partial class QueryCourseWindowViewModel(IJLUiCourseApi api) : Observable
     [ObservableProperty]
     private int currentPage = 1;
 
-    public async Task InitializeAsync()
-    {
-        Courses = await api.QueryCoursesAsync(CurrentPage, 15);
-        ButtonEnabled = true;
-    }
+    public Task InitializeAsync() => LoadPageAsync(CurrentPage);
 
     [RelayCommand]
     private async Task PreviousPage()
@@ -35,36 +31,51 @@ public partial class QueryCourseWindowViewModel(IJLUiCourseApi api) : Observable
             return;
         }
 
-        CurrentPage--;
-        await LoadPageAsync();
+        await LoadPageAsync(CurrentPage - 1);
     }
 
     [RelayCommand]
-    private async Task NextPage()
-    {
-        CurrentPage++;
-        await LoadPageAsync();
-    }
+    private Task NextPage() => LoadPageAsync(CurrentPage + 1);
 
     [RelayCommand]
-    private async Task Query()
-    {
-        CurrentPage = 1;
-        await LoadPageAsync();
-    }
+    private Task Query() => LoadPageAsync(1);
 
     [RelayCommand]
-    private void AddToFavorites(Course course)
+    private async Task AddToFavorites(Course course)
     {
-        _ = api.AddToFavoritesAsync(course);
+        if (!ButtonEnabled) return;
+        ButtonEnabled = false;
+        try
+        {
+            await api.AddToFavoritesAsync(course);
+        }
+        catch (Exception)
+        {
+            await dialogs.ShowMessageAsync("收藏失败", "请检查登录状态和网络，确认收藏列表后再试。");
+        }
+        finally
+        {
+            ButtonEnabled = true;
+        }
     }
 
-    private async Task LoadPageAsync()
+    private async Task LoadPageAsync(int page)
     {
         ButtonEnabled = false;
-        Courses = string.IsNullOrWhiteSpace(QueryText)
-            ? await api.QueryCoursesAsync(CurrentPage, 15)
-            : await api.QueryCoursesAsync(CurrentPage, 15, QueryText);
-        ButtonEnabled = true;
+        try
+        {
+            Courses = string.IsNullOrWhiteSpace(QueryText)
+                ? await api.QueryCoursesAsync(page, 15)
+                : await api.QueryCoursesAsync(page, 15, QueryText);
+            CurrentPage = page;
+        }
+        catch (Exception)
+        {
+            await dialogs.ShowMessageAsync("查询失败", "请检查登录状态和网络后重试。");
+        }
+        finally
+        {
+            ButtonEnabled = true;
+        }
     }
 }

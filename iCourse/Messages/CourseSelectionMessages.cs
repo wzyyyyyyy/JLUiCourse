@@ -10,6 +10,10 @@ public sealed record CourseSelectionStatusChangedMessage(
 
 public sealed record CourseSelectionRunCompletedMessage(bool WasCancelled);
 
+public sealed record SessionExpiredMessage;
+
+public sealed record BatchConfirmationPendingMessage(IReadOnlyList<BatchInfo> Batches, string Reason);
+
 public enum SystemBannerSeverity
 {
     Info,

@@ -5,6 +5,7 @@ using iCourse.Messages;
 using iCourse.Models;
 using iCourse.Services;
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -19,6 +20,10 @@ public partial class MainWindowViewModel : ObservableObject
     private readonly CourseSelectionModeState selectionMode;
     private readonly Dictionary<string, CourseSelectionStatusItem> statusByCourseId = [];
     private int startInProgress;
+    private IReadOnlyList<BatchInfo> availableBatches = [];
+    private CancellationTokenSource? scheduledWait;
+    private bool sessionExpired;
+    private const string StartFormat = "yyyy-MM-dd HH:mm:ss";
 
     [ObservableProperty]
     private bool canLogin = true;
@@ -45,14 +50,46 @@ public partial class MainWindowViewModel : ObservableObject
     private bool isScavengeMode;
 
     [ObservableProperty]
+    private string scheduledStartText = string.Empty;
+
+    [ObservableProperty]
+    private string priorityCourseId = string.Empty;
+
+    [ObservableProperty]
+    private bool useFavoriteCache;
+
+    partial void OnUseFavoriteCacheChanged(bool value) => api.UseFavoriteCache = value;
+
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanStartSelection))]
+    [NotifyPropertyChangedFor(nameof(IsBatchPickerVisible))]
+    [NotifyCanExecuteChangedFor(nameof(QueryCoursesCommand))]
     [NotifyCanExecuteChangedFor(nameof(StartSelectCourseCommand))]
+    [NotifyCanExecuteChangedFor(nameof(SwitchBatchCommand))]
     private bool areAfterLoginButtonsVisible;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsBatchPickerVisible))]
+    [NotifyCanExecuteChangedFor(nameof(SwitchBatchCommand))]
+    private bool isBatchPending;
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(QueryCoursesCommand))]
+    [NotifyCanExecuteChangedFor(nameof(SwitchBatchCommand))]
+    private bool isQuerying;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanStartSelection))]
     [NotifyCanExecuteChangedFor(nameof(StartSelectCourseCommand))]
+    [NotifyCanExecuteChangedFor(nameof(SwitchBatchCommand))]
     private bool isSelectionRunning;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanStartSelection))]
+    [NotifyCanExecuteChangedFor(nameof(QueryCoursesCommand))]
+    [NotifyCanExecuteChangedFor(nameof(StartSelectCourseCommand))]
+    [NotifyCanExecuteChangedFor(nameof(SwitchBatchCommand))]
+    private bool isSwitchingBatch;
 
     [ObservableProperty]
     private int totalCount;
@@ -98,6 +135,8 @@ public partial class MainWindowViewModel : ObservableObject
         AutoSelectBatch = credentials.AutoSelectBatch;
 
         messenger.Register<SetBatchFinishedMessage>(this, BatchSelectionFinished);
+        messenger.Register<BatchConfirmationPendingMessage>(this, BatchConfirmationPending);
+        messenger.Register<SessionExpiredMessage>(this, SessionExpired);
         messenger.Register<CourseSelectionRunStartedMessage>(this, CourseSelectionRunStarted);
         messenger.Register<CourseSelectionStatusChangedMessage>(this, CourseSelectionStatusChanged);
         messenger.Register<CourseSelectionRunCompletedMessage>(this, CourseSelectionRunCompleted);
@@ -107,13 +146,21 @@ public partial class MainWindowViewModel : ObservableObject
         {
             Username = credentials.Username;
             Password = credentials.Password;
-            _ = Login();
+            _ = LoginCommand.ExecuteAsync(null);
         }
     }
 
     public ObservableCollection<CourseSelectionStatusItem> CourseStatuses { get; } = [];
 
-    public bool CanStartSelection => AreAfterLoginButtonsVisible && !IsSelectionRunning;
+    public bool CanStartSelection => AreAfterLoginButtonsVisible && !IsSelectionRunning && !IsSwitchingBatch;
+
+    public bool IsBatchPickerVisible => AreAfterLoginButtonsVisible || IsBatchPending;
+
+    private bool CanSwitchBatch() => IsBatchPickerVisible && !IsSelectionRunning && !IsSwitchingBatch && !IsQuerying;
+
+    private bool CanQueryCourses() => AreAfterLoginButtonsVisible && !IsSwitchingBatch && !IsQuerying;
+
+    public bool SupportsAutoLogin => OperatingSystem.IsWindows();
 
     public bool IsBannerInfo => BannerSeverity == SystemBannerSeverity.Info;
 
@@ -135,7 +182,36 @@ public partial class MainWindowViewModel : ObservableObject
             return;
         }
 
-        _ = api.LoginAsync(Username, Password);
+        try
+        {
+            await api.LoginAsync(Username, Password);
+        }
+        catch (Exception)
+        {
+            dispatcher.Post(() => ShowBanner("登录失败，请检查网络后重试。", SystemBannerSeverity.Error));
+        }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanSwitchBatch))]
+    private async Task SwitchBatch()
+    {
+        if (!CanSwitchBatch() || startInProgress != 0) return;
+        IsSwitchingBatch = true;
+        try
+        {
+            var choices = availableBatches;
+            var selected = await dialogs.SelectBatchAsync(choices);
+            if (selected is not null && ReferenceEquals(choices, availableBatches) && !IsSelectionRunning && !sessionExpired)
+                await api.SetBatchIdAsync(selected);
+        }
+        catch (Exception)
+        {
+            if (!sessionExpired) ShowBanner("切换批次失败，请重试。", SystemBannerSeverity.Error);
+        }
+        finally
+        {
+            IsSwitchingBatch = false;
+        }
     }
 
     [RelayCommand(CanExecute = nameof(CanStartSelection))]
@@ -146,14 +222,36 @@ public partial class MainWindowViewModel : ObservableObject
             return;
         }
 
-        dispatcher.Post(() =>
-        {
-            IsSelectionRunning = true;
-            ShowBanner("正在读取收藏课程…", SystemBannerSeverity.Info);
-        });
-
         try
         {
+            var schedule = ScheduledStartText?.Trim();
+            if (!string.IsNullOrEmpty(schedule))
+            {
+                if (!TryParseBeijingTime(schedule, out var target))
+                {
+                    dispatcher.Post(() => ShowBanner($"请按 {StartFormat} 输入北京时间。", SystemBannerSeverity.Error));
+                    return;
+                }
+
+                if (target <= DateTimeOffset.UtcNow)
+                {
+                    dispatcher.Post(() => ShowBanner("定时启动时间已过，请输入未来的北京时间。", SystemBannerSeverity.Error));
+                    return;
+                }
+
+                if (!await WaitForStartAsync(target, schedule))
+                {
+                    return;
+                }
+            }
+
+            api.PriorityCourseId = PriorityCourseId?.Trim() ?? string.Empty;
+            api.UseFavoriteCache = UseFavoriteCache;
+            dispatcher.Post(() =>
+            {
+                IsSelectionRunning = true;
+                ShowBanner("正在读取收藏课程…", SystemBannerSeverity.Info);
+            });
             await api.StartSelectClassAsync();
         }
         finally
@@ -166,24 +264,109 @@ public partial class MainWindowViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
-    private void StopSelectCourse()
+    internal static bool TryParseBeijingTime(string text, out DateTimeOffset target) =>
+        DateTimeOffset.TryParseExact(text + " +08:00", StartFormat + " zzz",
+            CultureInfo.InvariantCulture, DateTimeStyles.None, out target);
+
+    private async Task<bool> WaitForStartAsync(DateTimeOffset target, string schedule)
     {
-        api.StopSelectClass();
+        using var wait = new CancellationTokenSource();
+        scheduledWait = wait;
+        try
+        {
+            dispatcher.Post(() =>
+            {
+                IsSelectionRunning = true;
+                ShowBanner($"等待定时启动：北京时间 {schedule}（按本机时钟）。点击“停止选课”可取消。", SystemBannerSeverity.Info);
+            });
+
+            // Periodically recheck the wall clock after sleep or a clock adjustment.
+            while (true)
+            {
+                wait.Token.ThrowIfCancellationRequested();
+                var remaining = target - DateTimeOffset.UtcNow;
+                if (remaining <= TimeSpan.Zero)
+                {
+                    return true;
+                }
+
+                await Task.Delay((int)Math.Clamp(Math.Ceiling(remaining.TotalMilliseconds), 1, 1000), wait.Token);
+            }
+        }
+        catch (OperationCanceledException) when (wait.IsCancellationRequested)
+        {
+            dispatcher.Post(() =>
+            {
+                if (!sessionExpired) ShowBanner("已取消定时启动", SystemBannerSeverity.Warning);
+            });
+            return false;
+        }
+        finally
+        {
+            scheduledWait = null;
+        }
     }
 
     [RelayCommand]
-    private void QueryCourses()
+    private void StopSelectCourse()
     {
-        _ = dialogs.ShowQueryCoursesAsync();
+        if (scheduledWait is { } wait)
+        {
+            wait.Cancel();
+            return;
+        }
+
+        api.StopSelectClass();
+    }
+
+    [RelayCommand(CanExecute = nameof(CanQueryCourses))]
+    private async Task QueryCourses()
+    {
+        if (!CanQueryCourses()) return;
+        IsQuerying = true;
+        try { await dialogs.ShowQueryCoursesAsync(); }
+        finally { IsQuerying = false; }
+    }
+
+    private void BatchConfirmationPending(object recipient, BatchConfirmationPendingMessage message)
+    {
+        dispatcher.Post(() =>
+        {
+            sessionExpired = false;
+            availableBatches = message.Batches;
+            AreAfterLoginButtonsVisible = false;
+            IsBatchPending = true;
+            CanLogin = false;
+            ShowBanner(message.Reason, SystemBannerSeverity.Warning);
+        });
+    }
+
+    private void SessionExpired(object recipient, SessionExpiredMessage message)
+    {
+        dispatcher.Post(() =>
+        {
+            sessionExpired = true;
+            availableBatches = [];
+            IsBatchPending = false;
+            AreAfterLoginButtonsVisible = false;
+            CanLogin = true;
+            scheduledWait?.Cancel();
+            ShowBanner("登录已失效，请重新登录", SystemBannerSeverity.Error);
+        });
     }
 
     private void BatchSelectionFinished(object recipient, SetBatchFinishedMessage message)
     {
         dispatcher.Post(() =>
         {
+            if (sessionExpired || IsBatchPending) ClearBanner();
+            sessionExpired = false;
+            IsBatchPending = false;
+            if (message.Batches is not null) availableBatches = message.Batches;
             CanLogin = false;
             AreAfterLoginButtonsVisible = true;
+            // The checkbox can change during the automatic request or before this UI callback.
+            if (message.Automatic && !AutoSelectBatch) _ = SwitchBatch();
         });
     }
 
@@ -230,7 +413,7 @@ public partial class MainWindowViewModel : ObservableObject
         dispatcher.Post(() =>
         {
             IsSelectionRunning = false;
-            if (message.WasCancelled)
+            if (message.WasCancelled && !sessionExpired)
             {
                 ShowBanner("选课任务已停止", SystemBannerSeverity.Warning);
             }
@@ -286,7 +469,15 @@ public partial class MainWindowViewModel : ObservableObject
 
     partial void OnPasswordChanged(string value) => credentials.Password = value;
 
-    partial void OnAutoLoginChanged(bool value) => credentials.AutoLogin = value;
+    partial void OnAutoLoginChanged(bool value)
+    {
+        credentials.AutoLogin = value;
+        AutoLogin = credentials.AutoLogin;
+    }
 
-    partial void OnAutoSelectBatchChanged(bool value) => credentials.AutoSelectBatch = value;
+    partial void OnAutoSelectBatchChanged(bool value)
+    {
+        credentials.AutoSelectBatch = value;
+        if (!value && CanStartSelection) _ = SwitchBatch();
+    }
 }

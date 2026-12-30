@@ -8,6 +8,109 @@ namespace iCourse.Tests.Helpers;
 public sealed class HttpTests
 {
     [Fact]
+    public async Task AmbiguousBatchWriteIsNeverReplayed()
+    {
+        var handler = new FailureHandler(HttpStatusCode.ServiceUnavailable);
+        using var logger = CreateLogger();
+        using var client = new Http(TimeSpan.FromSeconds(5), logger, handler);
+        await Assert.ThrowsAsync<HttpRequestException>(() => client.HttpPostOnceAsync("test", null));
+        Assert.Equal(1, handler.Calls);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.BadRequest, 1)]
+    [InlineData(HttpStatusCode.Unauthorized, 1)]
+    [InlineData(HttpStatusCode.Forbidden, 1)]
+    [InlineData(HttpStatusCode.TooManyRequests, 1)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, 3)]
+    public async Task HttpPostAsync_RetriesOnlyTransientStatusesAndPreservesStatus(
+        HttpStatusCode status, int attempts)
+    {
+        var handler = new FailureHandler(status);
+        using var logger = CreateLogger();
+        using var client = new Http(TimeSpan.FromSeconds(5), logger, handler);
+        using var form = new StringContent("form");
+
+        var error = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            client.HttpPostAsync("test", form).WaitAsync(TimeSpan.FromSeconds(3)));
+
+        Assert.Equal(status, error.StatusCode);
+        Assert.Equal(attempts, handler.Calls);
+        Assert.Equal("form", await form.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task HttpGetAsync_NetworkFailureHasFiniteRetryBudget()
+    {
+        var handler = new FailureHandler(null);
+        using var logger = CreateLogger();
+        using var client = new Http(TimeSpan.FromSeconds(5), logger, handler);
+
+        await Assert.ThrowsAsync<HttpRequestException>(() =>
+            client.HttpGetAsync("test").WaitAsync(TimeSpan.FromSeconds(3)));
+
+        Assert.Equal(3, handler.Calls);
+    }
+
+    [Fact]
+    public async Task HttpGetAsync_RateLimitAlsoBlocksKeepAliveUntilCancelled()
+    {
+        var handler = new FailureHandler(HttpStatusCode.TooManyRequests);
+        using var logger = CreateLogger();
+        using var client = new Http(TimeSpan.FromSeconds(5), logger, handler);
+        using var stop = new CancellationTokenSource();
+
+        await Assert.ThrowsAsync<HttpRequestException>(() => client.HttpGetAsync("test"));
+        var pending = client.HttpPostAsync("keep-alive", null, stop.Token);
+        Assert.False(pending.IsCompleted);
+        stop.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending.WaitAsync(TimeSpan.FromSeconds(1)));
+        Assert.Equal(1, handler.Calls);
+    }
+
+    [Fact]
+    public async Task Cooldown_ShorterDeadlineDoesNotOverrideLongerOneAndOtherClientsStayIndependent()
+    {
+        using var logger = CreateLogger();
+        using var limited = new Http(TimeSpan.FromSeconds(5), logger, new FailureHandler(null));
+        using var other = new Http(TimeSpan.FromSeconds(5), logger, new FailureHandler(null));
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        limited.ObserveRateLimit(TimeSpan.FromMinutes(1));
+        limited.ObserveRateLimit(TimeSpan.FromMilliseconds(1));
+
+        var pending = limited.WaitForCooldownAsync(stop.Token);
+        await other.WaitForCooldownAsync(stop.Token);
+        await Task.Delay(30, stop.Token);
+        Assert.False(pending.IsCompleted);
+        stop.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
+    }
+
+    private sealed class FailureHandler(HttpStatusCode? status) : HttpMessageHandler
+    {
+        public int Calls { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Calls++;
+            if (status is null)
+            {
+                throw new HttpRequestException("offline");
+            }
+
+            var response = new HttpResponseMessage(status.Value);
+            if (status == HttpStatusCode.TooManyRequests)
+            {
+                response.Headers.Add("Retry-After", "60");
+            }
+
+            return Task.FromResult(response);
+        }
+    }
+
+    [Fact]
     public async Task HttpPostAsync_ExternalCancellationStopsRetrying()
     {
         var handler = new CancellableHandler();

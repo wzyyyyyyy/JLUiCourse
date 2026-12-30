@@ -1,9 +1,6 @@
-using Polly;
-using Polly.Retry;
 using System;
+using System.Net;
 using System.Net.Http;
-using System.Net.Security;
-using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -11,7 +8,9 @@ namespace iCourse.Helpers;
 
 internal sealed class Http : HttpClient
 {
-    private readonly AsyncRetryPolicy retryPolicy;
+    private const int MaxAttempts = 3;
+    private readonly object cooldownGate = new();
+    private DateTimeOffset cooldownUntil;
     private readonly Logger logger;
     private readonly object dynamicHeadersGate = new();
     private string? origin;
@@ -32,31 +31,50 @@ internal sealed class Http : HttpClient
         DefaultRequestHeaders.Add("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.9");
         DefaultRequestHeaders.Add("Host", "icourses.jlu.edu.cn");
         DefaultRequestHeaders.Add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/103.0.5060.114 Safari/537.36 Edg/103.0.1264.62");
-
-        retryPolicy = Policy
-            .Handle<TaskCanceledException>()
-            .Or<HttpRequestException>()
-            .WaitAndRetryForeverAsync(
-                retryAttempt =>
-                {
-                    var waitTime = TimeSpan.FromMilliseconds(Math.Pow(2, Math.Min(retryAttempt, 8)));
-                    logger.WriteLine($"重试第 {retryAttempt} 次，等待时间 {waitTime.TotalSeconds} 秒");
-                    return waitTime;
-                },
-                onRetry: (exception, timeSpan) =>
-                {
-                    logger.WriteLine(exception is TaskCanceledException
-                        ? $"重试超时，等待 {timeSpan.TotalSeconds} 秒后重试。"
-                        : $"发生异常：{exception.Message}，等待 {timeSpan.TotalSeconds} 秒后重试。");
-                });
     }
 
     private static HttpMessageHandler CreateHandler() =>
-        new HttpClientHandler
+        new HttpClientHandler { UseCookies = true };
+
+    internal async Task WaitForCooldownAsync(CancellationToken token)
+    {
+        while (true)
         {
-            UseCookies = true,
-            ServerCertificateCustomValidationCallback = (HttpRequestMessage request, X509Certificate2? certificate, X509Chain? chain, SslPolicyErrors sslPolicyErrors) => true
-        };
+            token.ThrowIfCancellationRequested();
+            TimeSpan remaining;
+            lock (cooldownGate)
+            {
+                remaining = cooldownUntil - DateTimeOffset.UtcNow;
+            }
+
+            if (remaining <= TimeSpan.Zero)
+            {
+                return;
+            }
+
+            // Another in-flight response can extend the deadline while we wait.
+            var milliseconds = (int)Math.Ceiling(Math.Min(remaining.TotalMilliseconds, 60_000));
+            await Task.Delay(milliseconds, token).ConfigureAwait(false);
+        }
+    }
+
+    internal void ObserveRateLimit(TimeSpan? retryAfter)
+    {
+        var delay = retryAfter is { } value && value > TimeSpan.Zero
+            ? value : TimeSpan.FromSeconds(1);
+        var now = DateTimeOffset.UtcNow;
+        var deadline = delay > DateTimeOffset.MaxValue - now ? DateTimeOffset.MaxValue : now + delay;
+        lock (cooldownGate)
+        {
+            if (deadline > cooldownUntil)
+            {
+                cooldownUntil = deadline;
+            }
+        }
+    }
+
+    internal static TimeSpan? GetRetryAfter(HttpResponseMessage response) =>
+        response.Headers.RetryAfter?.Delta ?? (response.Headers.RetryAfter?.Date - DateTimeOffset.UtcNow);
 
     public void SetOrigin(string origin)
     {
@@ -83,42 +101,58 @@ internal sealed class Http : HttpClient
         DefaultRequestHeaders.Add(key, value);
     }
 
-    public async Task<string> HttpGetAsync(string url)
-    {
-        return await retryPolicy.ExecuteAsync(async () =>
-        {
-            var request = new HttpRequestMessage(HttpMethod.Get, url);
-            ApplyDynamicHeaders(request);
+    public Task<string> HttpGetAsync(string url, CancellationToken token = default) =>
+        SendWithRetryAsync(HttpMethod.Get, url, null, token);
 
-            using var response = await SendAsync(request);
-            response.EnsureSuccessStatusCode();
-            return await response.Content.ReadAsStringAsync();
-        });
-    }
+    public Task<string> HttpPostAsync(string url, HttpContent? content, CancellationToken token = default) =>
+        SendWithRetryAsync(HttpMethod.Post, url, content, token);
 
-    public async Task<string> HttpPostAsync(string url, HttpContent? content)
-    {
-        return await HttpPostAsync(url, content, CancellationToken.None);
-    }
+    internal Task<string> HttpPostOnceAsync(string url, HttpContent? content, CancellationToken token = default) =>
+        SendWithRetryAsync(HttpMethod.Post, url, content, token, 1);
 
-    public async Task<string> HttpPostAsync(
+    private async Task<string> SendWithRetryAsync(
+        HttpMethod method,
         string url,
         HttpContent? content,
-        CancellationToken token)
+        CancellationToken token,
+        int maxAttempts = MaxAttempts)
     {
-        return await retryPolicy.ExecuteAsync(async cancellationToken =>
+        for (var attempt = 1; ; attempt++)
         {
-            var request = new HttpRequestMessage(HttpMethod.Post, url)
-            {
-                Content = content
-            };
+            await WaitForCooldownAsync(token).ConfigureAwait(false);
+            using var request = new HttpRequestMessage(method, url) { Content = content };
             ApplyDynamicHeaders(request);
+            try
+            {
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+                timeout.CancelAfter(Timeout);
+                using var response = await SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token)
+                    .ConfigureAwait(false);
+                if (response.StatusCode == HttpStatusCode.TooManyRequests)
+                {
+                    ObserveRateLimit(GetRetryAfter(response));
+                }
 
-            using var response = await SendAsync(request, cancellationToken);
-            response.EnsureSuccessStatusCode();
-            return await response.Content.ReadAsStringAsync(cancellationToken);
-        }, token);
+                response.EnsureSuccessStatusCode();
+                return await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (attempt < maxAttempts && !token.IsCancellationRequested && IsTransient(ex))
+            {
+                logger.WriteLine($"请求暂时失败 ({ex.GetType().Name})，准备第 {attempt} 次重试。");
+            }
+            finally
+            {
+                // The caller owns the content; disposing one attempt must not dispose the next one's form.
+                request.Content = null;
+            }
+
+            await Task.Delay(250 * attempt, token).ConfigureAwait(false);
+        }
     }
+
+    private static bool IsTransient(Exception exception) => exception is TaskCanceledException
+        or HttpRequestException { StatusCode: null or HttpStatusCode.RequestTimeout }
+        || (exception is HttpRequestException { StatusCode: { } status } && (int)status is >= 500 and <= 599);
 
     private void ApplyDynamicHeaders(HttpRequestMessage request)
     {

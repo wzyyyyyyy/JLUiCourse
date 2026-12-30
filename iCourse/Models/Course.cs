@@ -1,4 +1,4 @@
-﻿using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.ComponentModel;
 using Newtonsoft.Json.Linq;
 
 namespace iCourse.Models
@@ -16,15 +16,22 @@ namespace iCourse.Models
 
         public Course(JToken json)
         {
-            Name = $"{json["KCM"]} [{json["KXH"]}]";
-            TeacherName = json["SKJS"].ToString();
-            Campus = json["XQ"].ToString();
-            ClassLocation = json["YPSJDD"].ToString();
-            SecretVal = json["secretVal"].ToString();
-            CourseId = json["JXBID"].ToString();
-            TeachingClassType = json["teachingClassType"]?.ToString() ?? string.Empty;
+            string Field(string key) => json is JObject row &&
+                row[key] is { Type: JTokenType.String or JTokenType.Integer } value
+                ? value.ToString() : string.Empty;
 
-            SelectType = json["KCXZ"].ToString() switch
+            CourseId = Field("JXBID").Trim();
+            SecretVal = Field("secretVal");
+            TeachingClassType = Field("teachingClassType");
+            Name = Field("KCM");
+            if (string.IsNullOrWhiteSpace(Name)) Name = CourseId;
+            var number = Field("KXH");
+            if (number.Length > 0) Name += $" [{number}]";
+            TeacherName = Field("SKJS");
+            Campus = Field("XQ");
+            ClassLocation = Field("YPSJDD");
+
+            SelectType = Field("KCXZ") switch
             {
                 "选修" => ClassSelectType.Elective,
                 "限选" => ClassSelectType.RestrictedElective,
@@ -32,13 +39,13 @@ namespace iCourse.Models
             };
         }
 
-        public string Name { get; set; }
-        public string CourseId { get; set; }
-        public string TeacherName { get; set; }
-        public string Campus { get; set; }
+        public string Name { get; set; } = string.Empty;
+        public string CourseId { get; set; } = string.Empty;
+        public string TeacherName { get; set; } = string.Empty;
+        public string Campus { get; set; } = string.Empty;
         public ClassSelectType SelectType { get; set; }
         public string TeachingClassType { get; set; } = string.Empty;
-        public string ClassLocation { get; set; }
-        public string SecretVal { get; set; }
+        public string ClassLocation { get; set; } = string.Empty;
+        public string SecretVal { get; set; } = string.Empty;
     }
 }

@@ -13,6 +13,9 @@ namespace iCourse.Services;
 
 public sealed class DialogService(IServiceProvider services) : IDialogService
 {
+    public Task<bool> ConfirmReuseAsync(IReadOnlyList<Course> courses, TimeSpan age, CancellationToken token) =>
+        RunOnUiThreadAsync(() => new ResumeWindow(courses, age).ChooseAsync(GetOwnerOrThrow(), token));
+
     public Task ShowMessageAsync(string title, string message)
     {
         return RunOnUiThreadAsync(async () =>

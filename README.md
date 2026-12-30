@@ -1,5 +1,25 @@
 # JLUiCourse
 
+> 本地优化版（2026-12-25，基于 wzyyyyyyy/JLUiCourse 的 8f33337，非官方）。本分支的使用方式和离线对照见下文；下方上游徽章、安装包和截图不代表此构建。
+
+## 优化版使用与验证
+
+2026-12-29 批次选择修复：登录前取消“自动选择批次”，登录成功后手动选择；已有批次且空闲时取消勾选，立即打开选择框。关闭弹窗不会切换批次，可用“切换批次”再次打开。定时等待或选课期间请先停止任务。
+
+Windows x64 独立包完整解压后运行 `iCourse.exe`。此程序会连接真实选课系统，仅在校方规则允许时使用。仅测试套件使用内存模拟响应。请先核对批次及全部收藏；优先教学班 ID 只改变顺序，不会排除其它收藏。不要同时开启两个版本。
+
+- 定时启动按本机时钟的北京时间 `yyyy-MM-dd HH:mm:ss`，留空立即启动。点击开始进入等待，停止可取消。请保持设备唤醒、网络正常、登录有效；到点启动不代表请求已抵达服务器。
+- 12 月 30 日：设置批次超时后保留登录，点“切换批次”手动重新确认；未确认前禁止查询与选课。
+- 同一会话同批次，停止后 5 秒内重启且列表读取不足 5 秒，可直接续用。开启实验缓存后，5 秒内快照可重复用；主动停止后，5 秒至不足 15 分钟的快照会列出课程，请确认继续、重读并开始或取消。关闭窗口不提交。改过收藏或不确定是否已成功时，请核对官网并选择重读。快照仅在内存中，过期或无快照仍需联网读取；时限不保证校方参数有效。
+- 每门课最多一个在途请求，按队列轮转，网络退避独立计数，遇到限流共享等待。空缺展示字段不阻止提交，缺教学班 ID 或提交参数的条目跳过。网络超时、名额变动或异常回复后请在官网核对。
+- 数据目录改为 `%APPDATA%\JLUiCourse-OfflineOpt`，不读取或修改原版配置。Windows 仅勾选自动登录时按当前用户保护并保存密码，其他系统不持久化密码。原版可能保留明文，日志和配置不要外传。
+
+### 离线对照
+
+发布模式下各 10 轮、32 门课，模拟每门先繁忙再超时，首发 80 ms 后放出名额，响应延迟 12 ms，测试固定退避 5 ms（不是产品默认参数）。前 20 个请求平均覆盖 10.2 → 20 门；全部课程首次发出耗时 42.80 → 16.30 ms；请求 188 → 128；总时间 159.45 → 126.13 ms。双方均为 32/32，不能换算为线上成功率。另构造同课重复提交先回满课后回成功的极端顺序，8 门漏报 8 → 0。真实网络、单课延迟和实际服务器规则未验证。
+
+在 Git 仓库根目录运行 `git worktree add --detach ../JLUiCourse-baseline e2e3238` 创建对照目录（已有就跳过；无提交历史可用上游 8f33337 单独检出放在同路径）。分别在两目录运行 `dotnet restore iCourse.Tests -p:RuntimeIdentifiers=win-x64`。回到优化版，用 PowerShell 7 运行 `$env:JLU_BENCH_ROUNDS='10'; ./scripts/compare-offline.ps1`。可配置 `JLU_BENCH_` 前缀的 COURSES、ROUNDS、LATENCY_MS、BUSY、TIMEOUTS、RELEASE_MS、RETRY_MS。运行全部用例：`dotnet test iCourse.Tests -c Release -p:RuntimeIdentifiers=win-x64`。Windows 独立发布：`dotnet publish iCourse -c Release -r win-x64 --self-contained true -o out/win-x64`。
+
 [![Build](https://github.com/wzyyyyyyy/JLUiCourse/actions/workflows/dotnet.yml/badge.svg)](https://github.com/wzyyyyyyy/JLUiCourse/actions/workflows/dotnet.yml)
 ![downloads](https://img.shields.io/github/downloads/wzyyyyyyy/JLUiCourse/total.svg)
 
@@ -62,7 +82,7 @@ macOS 说明：当前没有 Apple Developer ID 证书，因此生成的是 unsig
 
 - 在选课网站中将目标课程加入收藏，再使用本软件进行选课。
 - 保持网络连接稳定。
-- 账号、密码、日志和“下次不再显示免责声明”配置保存在当前系统用户的应用数据目录中。
+- 数据保存范围见上方优化版说明。
 
 ## 免责声明
 
